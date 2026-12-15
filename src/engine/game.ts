@@ -194,13 +194,17 @@ export class Game {
     return isJingDiaoReady(c, w, 4 - p.melds.length);
   }
 
-  /** 博精规则下能不能胡 */
+  /** 能不能胡：博精玩法有博精的限制，上下翻精没有 */
   huAllowed(s: Seat, zimo: boolean): boolean {
     const p = this.players[s];
-    const bo = p.boZheng + p.boFu;
-    if (p.ateJing && bo === 0) return false;
-    if (zimo) return !(this.config.noBoJing === 'none' && bo === 0);
-    if (this.config.noBoJing !== 'any' && bo === 0) return false;
+    if (this.config.mode === 'bojing') {
+      const bo = p.boZheng + p.boFu;
+      if (p.ateJing && bo === 0) return false;
+      if (zimo) return !(this.config.noBoJing === 'none' && bo === 0);
+      if (this.config.noBoJing !== 'any' && bo === 0) return false;
+    } else if (zimo) {
+      return true;
+    }
     if (p.passedHu) return false;
     if (this.isJingDiao(p)) return false; // 精钓只能自摸
     return true;
@@ -316,7 +320,7 @@ export class Game {
         if (i < 0) throw new Error('手里没有这张');
         p.hand.splice(i, 1);
         p.river.push(a.tile);
-        const bo = this.isWild(a.tile);
+        const bo = this.config.mode === 'bojing' && this.isWild(a.tile);
         if (bo) {
           if (kindOf(a.tile) === this.jing[0]) p.boZheng++;
           else p.boFu++;
@@ -452,7 +456,7 @@ export class Game {
       };
       p.melds.push(meld);
       this.anyCall = true;
-      if (this.isWild(cl.tile)) p.ateJing = true;
+      if (this.config.mode === 'bojing' && this.isWild(cl.tile)) p.ateJing = true;
       this.ev.push({ type: 'meld', seat: cs, meld });
       this.beginTurnAfterCall(cs);
       return;

@@ -50,7 +50,9 @@ function bestDiscard(g: Game, p: PlayerState, hand: TileId[], slots: number, sea
       c[d]--;
     }
     let score = -sh * 1000 + uke * 5;
-    if (g.isWildKind(k)) {
+    if (g.isWildKind(k) && g.config.mode === 'fanjing') {
+      score -= 300; // 上下翻精打精没好处，精留着当万能牌
+    } else if (g.isWildKind(k)) {
       if (bo === 0 && g.config.noBoJing === 'none') score += 1500;
       else if (bo === 0 && wildCount >= 2) score += 1100 + (k === g.jing[0] ? 100 : 0);
       else if (bo === 0) score += 600;

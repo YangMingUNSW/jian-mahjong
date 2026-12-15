@@ -1,4 +1,5 @@
 import type { Game, HandResult, Meld, Seat } from '../engine/game';
+import { MODE_NAME } from '../engine/config';
 import { SHAPE_BASE, SHAPE_NAME } from '../engine/hand';
 import { huLabels } from '../engine/scoring';
 import { Kind, kindName, kindOf, TileId } from '../engine/tiles';
@@ -131,7 +132,8 @@ export class View {
       const score = p.score - (o.scoreAdjust?.[seat] ?? 0);
       const bo = p.boZheng + p.boFu;
       const mult = 4 ** p.boZheng * 2 ** p.boFu;
-      const boText = bo
+      const bojing = g.config.mode === 'bojing';
+      const boText = !bojing ? '' : bo
         ? `<span class="badge bo">博${p.boZheng ? ` 正${p.boZheng}` : ''}${p.boFu ? ` 副${p.boFu}` : ''} ×${mult}</span>`
         : '<span class="badge nobo">未博精</span>';
       const pl = this.plates[pos];
@@ -142,7 +144,7 @@ export class View {
     }
     const js = o.jingShown ?? 2;
     const showJing = js >= 2 && !o.hideJing;
-    this.jingBox.innerHTML = '<span class="lbl">精</span>'
+    this.jingBox.innerHTML = `<span class="mode">${MODE_NAME[g.config.mode]}</span><span class="lbl">精</span>`
       + (showJing ? tileHtml(g.jing[0], 'jz') + tileHtml(g.jing[1], 'jf') : '<div class="t back"></div><div class="t back"></div>')
       + '<span class="lbl up">上精</span>'
       + (js >= 1 ? tileHtml(g.upperJing[0]) : '<div class="t back"></div>');
@@ -237,7 +239,7 @@ export class View {
   async intro(g: Game) {
     const up = g.upperSettle!;
     const n = g.dice[0] + g.dice[1];
-    const title = `第 ${g.handNo} 局 · ${this.seatLabel(g, g.dealer)}坐庄`;
+    const title = `${MODE_NAME[g.config.mode]} · 第 ${g.handNo} 局 · ${this.seatLabel(g, g.dealer)}坐庄`;
     this.setBanner(title, '摇骰子');
     sfx('dice');
     await this.table.rollDice(g.dice);
@@ -356,23 +358,27 @@ export class View {
     return v === 'yes';
   }
 
-  async showStart(saved: number[] | null): Promise<'continue' | 'new'> {
-    const html = '<div class="start"><h1>吉安麻将</h1><p class="tag">上下翻精 · 博精</p>'
-      + '<p>你和三个电脑打。开局先翻上精按起手牌结算一次，再翻下精当本局万能牌。'
-      + '打出精叫博精：没博过精只能自摸，博正精胡牌分 ×4，博副精 ×2。</p>'
-      + (saved ? `<p class="saved">上次的总分：${saved.map((v, i) => `${NAMES[i]} ${v}`).join('，')}</p>` : '')
+  /** 返回 continue（接着上次打）或者新开的玩法 */
+  async showStart(saved: { scores: number[]; mode: string } | null): Promise<'continue' | 'fanjing' | 'bojing'> {
+    const html = '<div class="start"><h1>吉安麻将</h1><p class="tag">你和三个电脑打</p>'
+      + '<p>两种玩法都是开局先翻<b>上精</b>按起手牌结算一次，再翻<b>下精</b>当本局的万能牌，都算精分。</p>'
+      + '<p><b>上下翻精</b>：点炮、自摸随便胡。<br><b>博精</b>：打出精叫博精，没博过精只能自摸；胡牌时博一张正精 ×4、副精 ×2。</p>'
+      + (saved ? `<p class="saved">上次是${saved.mode}，总分：${saved.scores.map((v, i) => `${NAMES[i]} ${v}`).join('，')}</p>` : '')
       + '</div>';
-    const btns = saved
-      ? [{ label: '接着打', cls: 'primary', value: 'continue' }, { label: '重新开始', value: 'new' }]
-      : [{ label: '开始', cls: 'primary', value: 'new' }];
-    return (await this.modal(html, btns)) as 'continue' | 'new';
+    const btns = [
+      ...(saved ? [{ label: '接着打', cls: 'primary', value: 'continue' }] : []),
+      { label: saved ? '新开 · 上下翻精' : '上下翻精', cls: saved ? '' : 'primary', value: 'fanjing' },
+      { label: saved ? '新开 · 博精' : '博精', cls: saved ? '' : 'primary', value: 'bojing' },
+    ];
+    return (await this.modal(html, btns)) as 'continue' | 'fanjing' | 'bojing';
   }
 
   async showRules(): Promise<void> {
     const html = `<div class="rules"><h2>规则速览</h2>
 <p><b>翻精</b>：发完牌先翻<b>上精</b>（这张是上正精，下一张是上副精），按每家起手牌马上结算一次精分；再翻<b>下精</b>（正精、副精）当本局的万能牌。“下一张”：9→1，东→南→西→北→东，中→发→白→中。</p>
 <p><b>精</b>：胡牌时能当任何牌；吃碰杠时只当本牌。别人打的精只能吃，不能碰杠。</p>
-<p><b>博精</b>：打出一张精就是博精。没博过精只能自摸；吃过精的人要博过精才能胡。胡牌时每博一张正精 ×4、副精 ×2，可以连乘。</p>
+<p><b>两种玩法</b>：上下翻精和博精都翻精、都算精分。上下翻精点炮自摸随便胡；博精玩法多下面这条。</p>
+<p><b>博精</b>（只在博精玩法里）：打出一张精就是博精。没博过精只能自摸；吃过精的人要博过精才能胡。胡牌时每博一张正精 ×4、副精 ×2，可以连乘。</p>
 <p><b>牌型</b>：平胡 1，小七对 2，十三烂 2，大七对 4，七星十三烂 4。字牌三张不同的风牌、中发白都算顺子。</p>
 <p><b>胡牌分</b>：自摸三家 ×2；点炮放炮的 ×2，另两家 ×1；庄家 ×2；德国（没用精当万能）×2 再 +5；精钓、杠开、抢杠各 ×2；每家封顶 200。</p>
 <p><b>精分</b>：正精 2、副精 1；满 5 分冲关：5→10、6→18、7→28、8→40、9→54、10→70；只有一家有精是霸王 ×2；两两对算差额。下家吃你的精才冲关，你一家全付。</p>

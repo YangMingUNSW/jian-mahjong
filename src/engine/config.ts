@@ -1,6 +1,12 @@
+/** 两种玩法：上下翻精（fanjing）和博精（bojing），见 docs/rules.md 第 1 节 */
+export type Mode = 'fanjing' | 'bojing';
+
+export const MODE_NAME: Record<Mode, string> = { fanjing: '上下翻精', bojing: '博精' };
+
 /** 各地打法不一样的规则，见 docs/rules.md 第 8 节 */
 export interface RuleConfig {
-  /** 没博过精时：zimo 只能自摸，none 不能胡，any 随便胡 */
+  mode: Mode;
+  /** 博精玩法里没博过精时：zimo 只能自摸，none 不能胡，any 随便胡 */
   noBoJing: 'zimo' | 'none' | 'any';
   /** 胡牌分每家封顶，0 表示不封顶 */
   cap: number;
@@ -9,6 +15,7 @@ export interface RuleConfig {
 }
 
 export const DEFAULT_CONFIG: RuleConfig = {
+  mode: 'bojing',
   noBoJing: 'zimo',
   cap: 200,
   baoChongGuan: true,

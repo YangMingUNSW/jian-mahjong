@@ -213,6 +213,7 @@ html, body {
 .jingbox .t { width: 30px; height: 41px; }
 .jingbox .t.jz::after, .jingbox .t.jf::after { font-size: 9px; line-height: 12px; right: -3px; top: -4px; }
 .jingbox .lbl.up { margin-left: 8px; color: #9fc3b3; }
+.jingbox .mode { margin-right: 6px; padding: 1px 8px; border-radius: 8px; background: #c28a00; color: #fff; font-size: 12px; }
 
 .banner {
   position: absolute;
