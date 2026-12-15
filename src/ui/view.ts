@@ -3,21 +3,20 @@ import { SHAPE_BASE, SHAPE_NAME } from '../engine/hand';
 import { huLabels } from '../engine/scoring';
 import { Kind, kindName, kindOf, TileId } from '../engine/tiles';
 import { sfx } from './sound';
+import { Table3D } from './table3d';
 import { faceSvg } from './tileface';
 
-// 画面：固定 1280 × 720 的牌桌，按窗口大小整体缩放。
-// 每张牌是一个带 data-id 的元素；状态变化后用"飞行副本"把牌从旧位置飞到新位置。
+// 画面：底层是 3D 牌桌（table3d.ts），上面盖一层网页元素：名牌、精牌、按钮、提示、大字和弹窗。
+// 网页层按 1280 × 720 设计，跟着窗口整体缩放。
 
 export const W = 1280;
 export const H = 720;
-const ROT = [0, -90, 180, 90]; // 屏幕位置 0 下（自己）1 右（下家）2 上（对家）3 左（上家）
 const NAMES = ['你', '下家', '对家', '上家'];
 const WINDS = ['东', '南', '西', '北'];
-const CALLOUT_AT: [number, number][] = [[640, 560], [1060, 330], [640, 135], [220, 330]];
+const CALLOUT_AT: [number, number][] = [[640, 455], [1010, 330], [640, 175], [270, 330]];
+const MELD_COLOR = { chi: '#7dffb0', peng: '#7ab8ff', minggang: '#d38cff', bugang: '#d38cff', angang: '#d38cff' } as const;
 
 export const sleep = (ms: number) => new Promise<void>(r => setTimeout(r, ms));
-
-interface Snap { x: number; y: number; w: number; h: number; rot: number }
 
 export interface Btn {
   label: string;
@@ -30,8 +29,12 @@ export interface RenderOpts {
   reveal?: boolean;
   /** 显示时从总分里先扣掉的数（开局动画里上精分还没"到账"） */
   scoreAdjust?: number[];
-  /** 下精还没翻开：不标精、中间盖着 */
+  /** 下精还没翻开：不标精 */
   hideJing?: boolean;
+  /** 中控台上翻开了几张精牌，默认 2 */
+  jingShown?: number;
+  /** 开局发牌 */
+  deal?: boolean;
 }
 
 function div(cls: string, html = ''): HTMLDivElement {
@@ -41,62 +44,49 @@ function div(cls: string, html = ''): HTMLDivElement {
   return d;
 }
 
+const tileHtml = (k: Kind, cls = '') => `<div class="t ${cls}">${faceSvg(k)}</div>`;
+
 export class View {
   readonly stage: HTMLDivElement;
-  private table: HTMLDivElement;
-  private areas: HTMLDivElement[] = [];
-  private rivers: HTMLDivElement[] = [];
+  readonly table: Table3D;
+  readonly fx: HTMLDivElement;
   private plates: HTMLDivElement[] = [];
-  private center: HTMLDivElement;
+  private jingBox: HTMLDivElement;
   private actions: HTMLDivElement;
   private hint: HTMLDivElement;
-  readonly fx: HTMLDivElement;
-  private flights: Animation[] = [];
+  private banner: HTMLDivElement;
   private scale = 1;
+  private clickCb: ((t: TileId) => void) | null = null;
   human: Seat = 0;
   selected: TileId | null = null;
   lastDiscard: TileId | null = null;
-  onTileClick: ((t: TileId) => void) | null = null;
-  onMenu: ((what: 'rules' | 'sound' | 'restart') => void) | null = null;
+  onMenu: ((what: 'rules' | 'sound' | 'quality' | 'restart') => void) | null = null;
 
   constructor(root: HTMLElement) {
+    const gl = div('gl');
+    root.appendChild(gl);
+    this.table = new Table3D(gl);
+    this.table.onPick = t => this.clickCb?.(t);
     this.stage = div('stage');
-    this.table = div('table');
-    this.stage.appendChild(this.table);
     for (let pos = 0; pos < 4; pos++) {
-      const r = div('river');
-      r.dataset.pos = String(pos);
-      r.dataset.rot = String(ROT[pos]);
-      r.style.setProperty('--rot', `${ROT[pos]}deg`);
-      this.rivers.push(r);
-      this.table.appendChild(r);
-      const a = div('area', '<div class="hand"></div><div class="melds"></div>');
-      a.dataset.pos = String(pos);
-      a.dataset.rot = String(ROT[pos]);
-      a.style.setProperty('--rot', `${ROT[pos]}deg`);
-      this.areas.push(a);
-      this.table.appendChild(a);
       const p = div('plate');
       p.dataset.pos = String(pos);
       this.plates.push(p);
-      this.table.appendChild(p);
+      this.stage.appendChild(p);
     }
-    this.center = div('center');
+    this.jingBox = div('jingbox');
     this.actions = div('actions');
     this.hint = div('hint');
+    this.banner = div('banner');
     const menu = div('menu',
-      '<button data-m="rules">规则</button><button data-m="sound">音效</button><button data-m="restart">重开</button>');
+      '<button data-m="rules">规则</button><button data-m="sound">音效</button>'
+      + '<button data-m="quality">画质</button><button data-m="restart">重开</button>');
     menu.addEventListener('click', e => {
       const m = (e.target as HTMLElement).closest('button')?.dataset.m;
-      if (m) this.onMenu?.(m as 'rules' | 'sound' | 'restart');
+      if (m) this.onMenu?.(m as 'rules' | 'sound' | 'quality' | 'restart');
     });
     this.fx = div('fx');
-    this.table.append(this.center, this.actions, this.hint, menu);
-    this.stage.appendChild(this.fx);
-    this.areas[0].addEventListener('click', e => {
-      const el = (e.target as HTMLElement).closest<HTMLElement>('.hand .t[data-id]');
-      if (el && this.onTileClick) this.onTileClick(Number(el.dataset.id));
-    });
+    this.stage.append(this.jingBox, this.actions, this.hint, this.banner, menu, this.fx);
     root.appendChild(this.stage);
     const fit = () => {
       this.scale = Math.min(window.innerWidth / W, window.innerHeight / H);
@@ -104,6 +94,15 @@ export class View {
     };
     window.addEventListener('resize', fit);
     fit();
+  }
+
+  get onTileClick(): ((t: TileId) => void) | null {
+    return this.clickCb;
+  }
+
+  set onTileClick(f: ((t: TileId) => void) | null) {
+    this.clickCb = f;
+    this.table.pickEnabled = !!f;
   }
 
   posOf(seat: Seat): number {
@@ -116,44 +115,19 @@ export class View {
 
   // ---------------- 绘制 ----------------
 
-  private hideJing = false;
-
-  private tile(g: Game, t: TileId, face: boolean, extra = ''): string {
-    if (!face) return `<div class="t back${extra}" data-id="${t}"></div>`;
-    const k = kindOf(t);
-    const j = !this.hideJing && g.isWild(t) ? (k === g.jing[0] ? ' jz' : ' jf') : '';
-    return `<div class="t${j}${extra}" data-id="${t}">${faceSvg(k)}</div>`;
-  }
-
-  private meld(g: Game, m: Meld, face: boolean): string {
-    const tiles = m.tiles.map((t, i) => {
-      const hidden = m.type === 'angang' && (!face || i === 0 || i === 3);
-      return this.tile(g, t, !hidden, m.claimed === t ? ' claimed' : '');
-    });
-    return `<div class="meld">${tiles.join('')}</div>`;
-  }
-
   render(g: Game, o: RenderOpts = {}) {
-    for (const f of [...this.flights]) f.finish();
-    this.hideJing = !!o.hideJing;
+    this.table.sync(g, {
+      human: this.human,
+      reveal: o.reveal,
+      hideJing: o.hideJing,
+      jingShown: o.jingShown,
+      selected: this.selected,
+      lastDiscard: this.lastDiscard,
+      deal: o.deal,
+    });
     for (let seat = 0; seat < 4; seat++) {
       const pos = this.posOf(seat);
       const p = g.players[seat];
-      const face = seat === this.human || !!o.reveal;
-      const drawn = g.phase === 'turn' && g.turn === seat && g.lastDrawn !== null
-        && p.hand.includes(g.lastDrawn) ? g.lastDrawn : null;
-      const sorted = p.hand.filter(t => t !== drawn).sort((a, b) => a - b);
-      let html = sorted.map(t => this.tile(g, t, face, t === this.selected ? ' sel' : '')).join('');
-      if (drawn !== null) {
-        html += `<span class="gap"></span>${this.tile(g, drawn, face, `${drawn === this.selected ? ' sel' : ''} drawn`)}`;
-      }
-      const a = this.areas[pos];
-      a.querySelector('.hand')!.innerHTML = html;
-      a.querySelector('.melds')!.innerHTML = p.melds.map(m => this.meld(g, m, seat === this.human || !!o.reveal)).join('');
-      a.classList.toggle('active', g.phase === 'turn' && g.turn === seat);
-
-      this.rivers[pos].innerHTML = p.river.map(t => this.tile(g, t, true, t === this.lastDiscard ? ' last' : '')).join('');
-
       const score = p.score - (o.scoreAdjust?.[seat] ?? 0);
       const bo = p.boZheng + p.boFu;
       const mult = 4 ** p.boZheng * 2 ** p.boFu;
@@ -164,17 +138,14 @@ export class View {
       pl.innerHTML = `<div class="r1"><span class="wind">${WINDS[(seat - g.dealer + 4) % 4]}</span>`
         + `<span class="name">${NAMES[pos]}</span>${seat === g.dealer ? '<span class="badge dealer">庄</span>' : ''}</div>`
         + `<div class="score">${score}</div><div class="r3">${boText}${p.ateJing ? '<span class="badge ate">吃过精</span>' : ''}</div>`;
-      pl.classList.toggle('turn', (g.phase === 'turn' && g.turn === seat) || g.pendingSeats().includes(seat) && g.phase === 'claim');
+      pl.classList.toggle('turn', (g.phase === 'turn' && g.turn === seat) || (g.phase === 'claim' && g.pendingSeats().includes(seat)));
     }
-    const jt = (k: Kind, cls: string) => (this.hideJing && cls
-      ? '<div class="t back"></div>'
-      : `<div class="t ${cls}">${faceSvg(k)}</div>`);
-    this.center.innerHTML = `<div class="wall">余 <b>${g.wall.length}</b> 张 · 第 ${g.handNo} 局</div>`
-      + '<div class="jings">'
-      + `<div class="jcell">${jt(g.jing[0], 'jz')}<span>正精</span></div>`
-      + `<div class="jcell">${jt(g.jing[1], 'jf')}<span>副精</span></div>`
-      + `<div class="jcell upper">${jt(kindOf(g.upperTile), '')}<span>上精</span></div>`
-      + '</div>';
+    const js = o.jingShown ?? 2;
+    const showJing = js >= 2 && !o.hideJing;
+    this.jingBox.innerHTML = '<span class="lbl">精</span>'
+      + (showJing ? tileHtml(g.jing[0], 'jz') + tileHtml(g.jing[1], 'jf') : '<div class="t back"></div><div class="t back"></div>')
+      + '<span class="lbl up">上精</span>'
+      + (js >= 1 ? tileHtml(g.upperJing[0]) : '<div class="t back"></div>');
   }
 
   setHint(text: string) {
@@ -189,76 +160,27 @@ export class View {
       e.className = `btn ${b.cls ?? ''}`;
       e.innerHTML = `<span>${b.label}</span>`
         + (b.tiles ? `<span class="mini">${b.tiles.map(k => `<i class="t">${faceSvg(k)}</i>`).join('')}</span>` : '');
-      e.onclick = ev => { ev.stopPropagation(); b.onClick(); };
+      e.onclick = ev => {
+        ev.stopPropagation();
+        b.onClick();
+      };
       this.actions.appendChild(e);
     }
   }
 
-  // ---------------- 动画 ----------------
-
-  snapshot(): Map<number, Snap> {
-    const m = new Map<number, Snap>();
-    const sr = this.stage.getBoundingClientRect();
-    this.table.querySelectorAll<HTMLElement>('.t[data-id]').forEach(el => {
-      const r = el.getBoundingClientRect();
-      const host = el.closest<HTMLElement>('[data-rot]');
-      m.set(Number(el.dataset.id), {
-        x: (r.left + r.width / 2 - sr.left) / this.scale,
-        y: (r.top + r.height / 2 - sr.top) / this.scale,
-        w: el.offsetWidth,
-        h: el.offsetHeight,
-        rot: Number(host?.dataset.rot ?? 0),
-      });
-    });
-    return m;
-  }
-
-  /** 和 before 比，移动过的牌飞过去；新出现的牌从桌子中央（牌墙）飞来 */
-  animate(before: Map<number, Snap>, o: { deal?: boolean } = {}) {
-    const after = this.snapshot();
-    let i = 0;
-    for (const [id, a] of after) {
-      const el = this.table.querySelector<HTMLElement>(`.t[data-id="${id}"]`);
-      if (!el) continue;
-      const b = before.get(id);
-      if (!b) {
-        if (!o.deal && before.size === 0) continue;
-        const from = { x: 640, y: 320, w: a.w * 0.5, h: a.h * 0.5, rot: a.rot };
-        this.fly(el, from, a, o.deal ? 360 : 240, o.deal ? i++ * 9 : 120, true);
-        continue;
-      }
-      if (Math.abs(a.x - b.x) + Math.abs(a.y - b.y) < 3 && a.rot === b.rot && a.w === b.w) continue;
-      this.fly(el, b, a, 280, 0, false);
+  private setBanner(title: string | null, sub = '') {
+    if (!title) {
+      this.banner.classList.remove('show');
+      return;
     }
+    this.banner.innerHTML = `<div class="b1">${title}</div><div class="b2">${sub}</div>`;
+    this.banner.classList.add('show');
   }
 
-  private fly(el: HTMLElement, from: Snap, to: Snap, dur: number, delay: number, fade: boolean) {
-    const c = el.cloneNode(true) as HTMLElement;
-    c.removeAttribute('data-id');
-    c.classList.remove('sel');
-    c.style.cssText = `position:absolute;left:${to.x - to.w / 2}px;top:${to.y - to.h / 2}px;`
-      + `width:${to.w}px;height:${to.h}px;margin:0;`;
-    this.fx.appendChild(c);
-    el.style.visibility = 'hidden';
-    const anim = c.animate([
-      {
-        transform: `translate(${from.x - to.x}px, ${from.y - to.y}px) rotate(${from.rot}deg) scale(${from.w / to.w})`,
-        opacity: fade ? 0 : 1,
-      },
-      { transform: `translate(0px, 0px) rotate(${to.rot}deg) scale(1)`, opacity: 1 },
-    ], { duration: dur, delay, easing: 'cubic-bezier(.2,.75,.25,1)', fill: 'backwards' });
-    this.flights.push(anim);
-    const done = () => {
-      c.remove();
-      el.style.visibility = '';
-      this.flights = this.flights.filter(x => x !== anim);
-    };
-    anim.onfinish = done;
-    anim.oncancel = done;
-  }
+  // ---------------- 特效 ----------------
 
   callout(seat: Seat | null, text: string, cls = '') {
-    const [x, y] = seat === null ? [640, 320] : CALLOUT_AT[this.posOf(seat)];
+    const [x, y] = seat === null ? [640, 300] : CALLOUT_AT[this.posOf(seat)];
     const e = div(`callout ${cls}`);
     e.textContent = text;
     e.style.left = `${x}px`;
@@ -270,20 +192,13 @@ export class View {
       { transform: 'translate(-50%,-50%) scale(1)', opacity: 1, offset: 0.32 },
       { transform: 'translate(-50%,-50%) scale(1)', opacity: 1, offset: 0.78 },
       { transform: 'translate(-50%,-50%) scale(1.12)', opacity: 0 },
-    ], { duration: cls.includes('hu') ? 1500 : 1000, easing: 'ease-out' }).onfinish = () => e.remove();
+    ], { duration: cls.includes('hu') ? 1600 : 1000, easing: 'ease-out' }).onfinish = () => e.remove();
   }
 
   flash() {
     const f = div('flash');
     this.fx.appendChild(f);
-    f.animate([{ opacity: 0.85 }, { opacity: 0 }], { duration: 450, easing: 'ease-out' }).onfinish = () => f.remove();
-  }
-
-  shake() {
-    this.table.animate([
-      { transform: 'translate(0,0)' }, { transform: 'translate(-8px,4px)' }, { transform: 'translate(7px,-5px)' },
-      { transform: 'translate(-5px,-3px)' }, { transform: 'translate(4px,3px)' }, { transform: 'translate(0,0)' },
-    ], { duration: 420, easing: 'ease-out' });
+    f.animate([{ opacity: 0.8 }, { opacity: 0 }], { duration: 500, easing: 'ease-out' }).onfinish = () => f.remove();
   }
 
   floatDeltas(d: number[]) {
@@ -303,10 +218,18 @@ export class View {
     });
   }
 
-  pulseJing() {
-    this.table.classList.remove('pulse');
-    void this.table.offsetWidth;
-    this.table.classList.add('pulse');
+  /** 打出精：牌落地后放光柱 */
+  fxBo(tile: TileId) {
+    setTimeout(() => this.table.fxBo(tile), 300);
+  }
+
+  fxMeld(m: Meld) {
+    setTimeout(() => this.table.fxMeld(m.tiles, MELD_COLOR[m.type]), 300);
+  }
+
+  fxHu(seat: Seat, tile: TileId) {
+    this.flash();
+    this.table.fxHu(this.posOf(seat), tile);
   }
 
   // ---------------- 开局翻精 ----------------
@@ -314,56 +237,42 @@ export class View {
   async intro(g: Game) {
     const up = g.upperSettle!;
     const n = g.dice[0] + g.dice[1];
-    const box = div('intro',
-      `<div class="title">第 ${g.handNo} 局 · ${this.seatLabel(g, g.dealer)}坐庄</div>`
-      + '<div class="dice"><span>1</span><span>1</span></div>'
-      + '<div class="sub">&nbsp;</div>'
-      + '<div class="slots"><div class="slot up"><div class="t back"></div><div class="cap">上精</div></div>'
-      + '<div class="slot low"><div class="t back"></div><div class="cap">下精</div></div></div>'
-      + '<div class="note">&nbsp;</div>');
-    this.fx.appendChild(box);
-    box.animate([{ opacity: 0, transform: 'translate(-50%,-50%) scale(.9)' }, { opacity: 1, transform: 'translate(-50%,-50%) scale(1)' }],
-      { duration: 250, easing: 'ease-out' });
-    const dice = box.querySelectorAll('.dice span');
+    const title = `第 ${g.handNo} 局 · ${this.seatLabel(g, g.dealer)}坐庄`;
+    this.setBanner(title, '摇骰子');
     sfx('dice');
-    for (let i = 0; i < 8; i++) {
-      dice.forEach(d => (d.textContent = String(1 + Math.floor(Math.random() * 6))));
-      await sleep(70);
-    }
-    dice[0].textContent = String(g.dice[0]);
-    dice[1].textContent = String(g.dice[1]);
-    box.querySelector('.sub')!.textContent = `从牌墙尾数第 ${n} 墩`;
-    await sleep(650);
-
-    const flip = (slot: string, k: Kind, cls: string, cap: string) => {
-      const s = box.querySelector(`.slot.${slot}`)!;
-      s.innerHTML = `<div class="t ${cls}">${faceSvg(k)}</div><div class="cap">${cap}</div>`;
-      s.querySelector('.t')!.animate([{ transform: 'rotateY(90deg)' }, { transform: 'rotateY(0)' }],
-        { duration: 380, easing: 'ease-out' });
-      sfx('flip');
-    };
-    const [uz, uf] = g.upperJing;
-    flip('up', uz, '', `上精：${kindName(uz)} 正 · ${kindName(uf)} 副`);
-    box.querySelector('.note')!.textContent = '上精按起手牌马上结算一次';
+    await this.table.rollDice(g.dice);
+    this.setBanner(title, `${g.dice[0]} + ${g.dice[1]} = ${n}，从牌墙尾数第 ${n} 墩翻精`);
     await sleep(800);
 
-    this.render(g, { hideJing: true });
+    const [uz, uf] = g.upperJing;
+    this.render(g, { hideJing: true, jingShown: 1, scoreAdjust: up.delta });
+    sfx('flip');
+    await sleep(520);
+    this.table.fxFlip(g.upperTile, false);
+    this.setBanner(title, `上精：${kindName(uz)} 正 · ${kindName(uf)} 副，按起手牌结算一次`);
+    await sleep(800);
+    this.render(g, { hideJing: true, jingShown: 1 });
     this.floatDeltas(up.delta);
     up.raw.forEach((r, s) => {
       if (r >= 5) this.callout(s, `冲关 ${r}→${up.value[s] / (up.bawang === s ? 2 : 1)}`, 'small gold');
     });
     if (up.bawang >= 0) this.callout(up.bawang, '霸王精 ×2', 'small gold');
-    if (up.delta.every(x => x === 0)) box.querySelector('.note')!.textContent = '上精：没人有分，不输不赢';
-    await sleep(1400);
+    if (up.delta.every(x => x === 0)) this.setBanner(title, `上精：${kindName(uz)} 正 · ${kindName(uf)} 副，没人有分`);
+    await sleep(1500);
 
     const [jz, jf] = g.jing;
-    flip('low', jz, 'jz', `精：${kindName(jz)} 正 · ${kindName(jf)} 副`);
-    box.querySelector('.note')!.textContent = '下精是本局的万能牌';
+    this.render(g, { hideJing: true, jingShown: 2 });
+    sfx('flip');
+    await sleep(520);
+    this.table.fxFlip(g.lowerTile, true);
+    sfx('bo');
+    this.setBanner(title, `精：${kindName(jz)} 正 · ${kindName(jf)} 副，本局的万能牌`);
     this.render(g);
-    this.pulseJing();
+    await sleep(500);
+    this.table.sparkleJing(g, this.human);
     await sleep(1500);
-    box.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 250 }).onfinish = () => box.remove();
-    await sleep(250);
+    this.table.hideDice();
+    this.setBanner(null);
   }
 
   // ---------------- 弹窗 ----------------

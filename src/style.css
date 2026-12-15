@@ -13,6 +13,10 @@ html, body {
 
 #app { position: fixed; inset: 0; }
 
+.gl { position: fixed; inset: 0; }
+.gl canvas { display: block; width: 100%; height: 100%; touch-action: manipulation; }
+
+/* 网页层盖在 3D 上面，只有按钮和弹窗接收点击，其余点击穿透给 3D 牌桌 */
 .stage {
   position: absolute;
   left: 50%;
@@ -20,18 +24,12 @@ html, body {
   width: 1280px;
   height: 720px;
   transform-origin: center;
-  overflow: hidden;
-  border-radius: 18px;
+  pointer-events: none;
 }
+.stage .actions, .stage .menu, .stage .modal { pointer-events: auto; }
 
-.table {
-  position: absolute;
-  inset: 0;
-  background:
-    radial-gradient(ellipse at 50% 45%, rgba(255,255,255,.07), transparent 60%),
-    radial-gradient(ellipse at center, #2b7d61 0%, #1c5845 55%, #113a2d 100%);
-  box-shadow: inset 0 0 90px rgba(0,0,0,.55);
-}
+.gap { width: 14px; flex: none; }
+.meld { display: flex; gap: 1px; }
 
 /* ---------- 牌 ---------- */
 
@@ -68,82 +66,6 @@ html, body {
 }
 .t.jf::after { content: "副"; background: #a97400; }
 
-/* ---------- 手牌和副露 ---------- */
-
-.area {
-  position: absolute;
-  display: flex;
-  align-items: flex-end;
-  gap: 16px;
-  transform: translate(-50%, -50%) rotate(var(--rot));
-}
-.area[data-pos="0"] { left: 640px; top: 668px; }
-.area[data-pos="1"] { left: 1234px; top: 360px; }
-.area[data-pos="2"] { left: 640px; top: 34px; }
-.area[data-pos="3"] { left: 46px; top: 360px; }
-
-.hand, .melds { display: flex; align-items: flex-end; }
-.hand { gap: 2px; }
-.melds { gap: 8px; }
-.meld { display: flex; gap: 1px; }
-.gap { width: 14px; flex: none; }
-
-.area .t { width: 28px; height: 39px; }
-.area .t.jz::after, .area .t.jf::after { font-size: 9px; line-height: 12px; right: -3px; top: -4px; }
-.area[data-pos="0"] .hand .t { width: 58px; height: 80px; cursor: pointer; transition: transform .12s; }
-.area[data-pos="0"] .hand .t.jz::after, .area[data-pos="0"] .hand .t.jf::after { font-size: 13px; line-height: 17px; }
-.area[data-pos="0"] .melds .t { width: 40px; height: 55px; }
-.area[data-pos="0"] .hand .t:hover { transform: translateY(-6px); }
-.area[data-pos="0"] .hand .t.sel { transform: translateY(-18px); box-shadow: 0 0 0 3px #ffe066, 0 8px 14px rgba(0,0,0,.45); }
-.meld .t.claimed { filter: brightness(.9) sepia(.25); }
-
-/* ---------- 牌河 ---------- */
-
-.river {
-  position: absolute;
-  width: 216px;
-  height: 188px;
-  display: flex;
-  flex-wrap: wrap;
-  align-content: flex-start;
-  gap: 2px;
-  transform: translate(-50%, -50%) rotate(var(--rot));
-}
-.river[data-pos="0"] { left: 640px; top: 497px; }
-.river[data-pos="1"] { left: 837px; top: 320px; }
-.river[data-pos="2"] { left: 640px; top: 143px; }
-.river[data-pos="3"] { left: 443px; top: 320px; }
-.river .t.jz::after, .river .t.jf::after { font-size: 9px; line-height: 12px; right: -3px; top: -4px; }
-.river .t.last { box-shadow: 0 0 0 2px #ff7a59, 0 0 10px rgba(255,122,89,.8); }
-.river .t.last.jz, .river .t.last.jf { box-shadow: 0 0 0 2px #ff7a59, 0 0 12px 3px rgba(242,194,48,.9); }
-
-/* ---------- 中间 ---------- */
-
-.center {
-  position: absolute;
-  left: 640px;
-  top: 320px;
-  width: 196px;
-  height: 152px;
-  transform: translate(-50%, -50%);
-  border-radius: 16px;
-  background: rgba(0,0,0,.32);
-  border: 1px solid rgba(255,255,255,.12);
-  color: #e8f2ec;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-  font-size: 14px;
-}
-.center .wall b { font-size: 18px; color: #ffe08a; }
-.center .jings { display: flex; gap: 12px; }
-.center .jcell { display: flex; flex-direction: column; align-items: center; gap: 4px; font-size: 12px; }
-.center .jcell .t { width: 36px; height: 49px; }
-.center .jcell.upper .t { filter: saturate(.4) brightness(.85); }
-.center .jcell.upper span { color: #9fb8ad; }
-
 /* ---------- 名牌 ---------- */
 
 .plate {
@@ -157,10 +79,10 @@ html, body {
   font-size: 14px;
   transition: box-shadow .2s, border-color .2s;
 }
-.plate[data-pos="0"] { left: 26px; top: 612px; }
-.plate[data-pos="1"] { left: 1052px; top: 56px; }
-.plate[data-pos="2"] { left: 236px; top: 8px; }
-.plate[data-pos="3"] { left: 84px; top: 56px; }
+.plate[data-pos="0"] { left: 18px; top: 604px; }
+.plate[data-pos="1"] { left: 1116px; top: 250px; }
+.plate[data-pos="2"] { left: 330px; top: 10px; }
+.plate[data-pos="3"] { left: 16px; top: 250px; }
 .plate.turn { border-color: #ffd54f; box-shadow: 0 0 14px rgba(255,213,79,.75); }
 .plate .r1 { display: flex; align-items: center; gap: 6px; }
 .plate .wind { font-weight: 800; color: #ffe08a; }
@@ -177,8 +99,8 @@ html, body {
 
 .actions {
   position: absolute;
-  right: 92px;
-  top: 548px;
+  right: 40px;
+  top: 498px;
   display: flex;
   gap: 10px;
   justify-content: flex-end;
@@ -212,7 +134,7 @@ html, body {
 .hint {
   position: absolute;
   left: 640px;
-  top: 600px;
+  top: 528px;
   transform: translateX(-50%);
   color: #ffe08a;
   font-size: 15px;
@@ -263,7 +185,6 @@ html, body {
 .float.up { color: #7dff9e; }
 .float.down { color: #ff8f80; }
 
-.table.pulse .t.jz, .table.pulse .t.jf { animation: pulse .55s ease-in-out 3; }
 
 @keyframes pulse {
   50% { box-shadow: 0 0 0 3px #ffe066, 0 0 22px 8px rgba(255,214,64,.95), 0 2px 0 #cbb98a; }
@@ -272,44 +193,46 @@ html, body {
   from { transform: scale(.6); opacity: 0; }
 }
 
-/* ---------- 开局翻精 ---------- */
+/* ---------- 精牌和开局横幅 ---------- */
 
-.intro {
+.jingbox {
+  position: absolute;
+  left: 14px;
+  top: 10px;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 6px 12px;
+  border-radius: 12px;
+  background: rgba(0,0,0,.42);
+  border: 1px solid rgba(255,255,255,.14);
+  color: #f6e6b3;
+  font-size: 13px;
+  font-weight: 700;
+}
+.jingbox .t { width: 30px; height: 41px; }
+.jingbox .t.jz::after, .jingbox .t.jf::after { font-size: 9px; line-height: 12px; right: -3px; top: -4px; }
+.jingbox .lbl.up { margin-left: 8px; color: #9fc3b3; }
+
+.banner {
   position: absolute;
   left: 640px;
-  top: 320px;
-  width: 480px;
-  padding: 18px 24px 16px;
-  transform: translate(-50%, -50%);
-  border-radius: 18px;
-  border: 2px solid #d39e00;
-  background: rgba(9, 28, 22, .985);
-  box-shadow: 0 12px 40px rgba(0,0,0,.6);
+  top: 150px;
+  transform: translate(-50%, -12px);
+  opacity: 0;
+  transition: opacity .25s, transform .25s;
+  padding: 10px 30px 11px;
+  border-radius: 14px;
+  background: rgba(6,20,15,.8);
+  border: 1px solid rgba(255,214,110,.6);
+  box-shadow: 0 8px 30px rgba(0,0,0,.5);
   color: #fff;
   text-align: center;
+  white-space: nowrap;
 }
-.intro .title { font-size: 20px; font-weight: 800; color: #ffe08a; }
-.intro .dice { margin: 12px 0 4px; }
-.intro .dice span {
-  display: inline-block;
-  width: 46px;
-  height: 46px;
-  margin: 0 6px;
-  border-radius: 10px;
-  background: #fff;
-  color: #c0392b;
-  font-size: 28px;
-  line-height: 46px;
-  font-weight: 900;
-  box-shadow: 0 3px 0 #bbb;
-}
-.intro .sub { color: #cfe3d9; font-size: 14px; }
-.intro .slots { display: flex; justify-content: center; gap: 40px; margin: 12px 0 6px; perspective: 400px; }
-.intro .slot { display: flex; flex-direction: column; align-items: center; gap: 6px; min-width: 150px; }
-.intro .slot .t { width: 60px; height: 82px; }
-.intro .slot .t.jz::after { font-size: 13px; line-height: 17px; }
-.intro .cap { font-size: 14px; color: #f6e6b3; }
-.intro .note { font-size: 13px; color: #9fc3b3; }
+.banner.show { opacity: 1; transform: translate(-50%, 0); }
+.banner .b1 { font-size: 20px; font-weight: 800; color: #ffe08a; }
+.banner .b2 { font-size: 15px; color: #d6efe4; margin-top: 4px; }
 
 /* ---------- 弹窗 ---------- */
 
