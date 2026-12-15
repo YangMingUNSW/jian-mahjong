@@ -1,12 +1,14 @@
 # 开发约定
 
-小型自用网页游戏，保持简单：不用前端框架、不做后端。
+小型自用网页游戏，保持简单：不用前端框架、不做后端。只考虑电脑上玩，画质往高里做，不为手机让步。
 
 ## 技术栈
 
 - Vite + TypeScript，Vitest 测试。
-- 牌桌用 Three.js 画成 3D（灯光、阴影、辉光、粒子）；名牌、按钮、弹窗是盖在上面的网页元素，动画用 Web Animations API。
-- 牌面是代码画的 SVG，音效用 Web Audio 合成，不引入外部素材。
+- 牌桌用 Three.js 画成 3D：台灯光照和阴影、环境反射、带清漆的牌、后期（环境光遮蔽、辉光、景深、调色）、粒子。
+- 骰子用 cannon-es 做物理模拟：先在后台算完整个过程，再把朝上的面换成引擎摇出的点数播放。
+- 名牌、按钮、弹窗是盖在上面的网页元素，动画用 Web Animations API。
+- 牌面是代码画的 SVG，桌布、木纹、刻字的法线贴图都用 canvas 现画，音效用 Web Audio 合成，不引入外部素材。
 
 ## 目录
 
@@ -14,7 +16,9 @@
 docs/          规则和算分，以这里为准
 src/engine/    规则引擎：纯逻辑，不碰 DOM
 src/ai/        电脑对手
-src/ui/        3D 牌桌（table3d.ts、fx3d.ts）、网页界面（view.ts）、牌面、音效
+src/ui/        网页界面（view.ts）、牌面 SVG、音效
+               3D：table3d.ts 牌桌和牌的动画；scene3d.ts 房间、灯光、牌桌、中控台；tiles3d.ts 牌的模型和材质
+               textures3d.ts 代码画的贴图；dice3d.ts 物理骰子；post3d.ts 后期；fx3d.ts 特效
 tests/         测试
 ```
 

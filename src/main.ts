@@ -181,8 +181,10 @@ async function handLoop() {
     view.lastDiscard = null;
     view.selected = null;
     game.startHand();
-    view.render(game, { scoreAdjust: game.upperSettle!.delta, hideJing: true, jingShown: 0, deal: true });
-    await sleep(1500);
+    view.render(game, { stage: 'wall', scoreAdjust: game.upperSettle!.delta, hideJing: true, jingShown: 0 });
+    view.table.sweepIn();
+    sfx('rise');
+    await sleep(2200);
     await view.intro(game);
     view.render(game);
     while (game.phase !== 'end') await step();

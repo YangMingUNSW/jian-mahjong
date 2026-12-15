@@ -70,22 +70,24 @@ html, body {
 
 .plate {
   position: absolute;
-  width: 148px;
-  padding: 6px 10px 7px;
+  width: 150px;
+  padding: 7px 11px 8px;
   border-radius: 12px;
-  background: rgba(0,0,0,.42);
-  border: 1px solid rgba(255,255,255,.14);
+  background: linear-gradient(180deg, rgba(30,24,17,.8), rgba(10,8,6,.72));
+  border: 1px solid rgba(214,178,104,.36);
+  box-shadow: 0 6px 18px rgba(0,0,0,.45), inset 0 1px 0 rgba(255,236,190,.12);
+  backdrop-filter: blur(6px);
   color: #fff;
   font-size: 14px;
   transition: box-shadow .2s, border-color .2s;
 }
 .plate[data-pos="0"] { left: 18px; top: 604px; }
 .plate[data-pos="1"] { left: 1116px; top: 250px; }
-.plate[data-pos="2"] { left: 330px; top: 10px; }
+.plate[data-pos="2"] { left: 862px; top: 10px; }
 .plate[data-pos="3"] { left: 16px; top: 250px; }
-.plate.turn { border-color: #ffd54f; box-shadow: 0 0 14px rgba(255,213,79,.75); }
+.plate.turn { border-color: #ffd36b; box-shadow: 0 0 18px rgba(255,196,80,.7), inset 0 1px 0 rgba(255,236,190,.22); }
 .plate .r1 { display: flex; align-items: center; gap: 6px; }
-.plate .wind { font-weight: 800; color: #ffe08a; }
+.plate .wind { font-family: KaiTi, STKaiti, "Kaiti SC", serif; font-size: 18px; font-weight: 800; color: #ffd772; }
 .plate .name { font-weight: 700; }
 .plate .score { font-size: 20px; font-weight: 800; font-variant-numeric: tabular-nums; margin: 1px 0 3px; }
 .plate .r3 { display: flex; gap: 4px; flex-wrap: wrap; }
@@ -146,12 +148,12 @@ html, body {
 
 .menu { position: absolute; right: 12px; top: 10px; display: flex; gap: 6px; }
 .menu button {
-  padding: 4px 10px;
+  padding: 3px 9px;
   border-radius: 8px;
-  border: 1px solid rgba(255,255,255,.25);
-  background: rgba(0,0,0,.35);
-  color: #dfeee6;
-  font-size: 13px;
+  border: 1px solid rgba(214,178,104,.36);
+  background: rgba(12,9,6,.6);
+  color: #ead9b0;
+  font-size: 12px;
   font-family: inherit;
   cursor: pointer;
 }
@@ -204,8 +206,10 @@ html, body {
   gap: 5px;
   padding: 6px 12px;
   border-radius: 12px;
-  background: rgba(0,0,0,.42);
-  border: 1px solid rgba(255,255,255,.14);
+  background: linear-gradient(180deg, rgba(30,24,17,.8), rgba(10,8,6,.72));
+  border: 1px solid rgba(214,178,104,.36);
+  box-shadow: 0 6px 18px rgba(0,0,0,.45);
+  backdrop-filter: blur(6px);
   color: #f6e6b3;
   font-size: 13px;
   font-weight: 700;
@@ -224,8 +228,9 @@ html, body {
   transition: opacity .25s, transform .25s;
   padding: 10px 30px 11px;
   border-radius: 14px;
-  background: rgba(6,20,15,.8);
-  border: 1px solid rgba(255,214,110,.6);
+  background: linear-gradient(180deg, rgba(30,24,17,.86), rgba(10,8,6,.8));
+  border: 1px solid rgba(255,214,110,.55);
+  backdrop-filter: blur(6px);
   box-shadow: 0 8px 30px rgba(0,0,0,.5);
   color: #fff;
   text-align: center;
@@ -252,10 +257,11 @@ html, body {
   overflow: auto;
   padding: 20px 28px 18px;
   border-radius: 20px;
-  border: 2px solid #d39e00;
-  background: linear-gradient(180deg, #1e3d33, #122720);
+  border: 1px solid rgba(226,186,100,.75);
+  background: linear-gradient(180deg, rgba(36,29,21,.94), rgba(14,11,8,.94));
+  backdrop-filter: blur(8px);
   color: #fff;
-  box-shadow: 0 16px 50px rgba(0,0,0,.6);
+  box-shadow: 0 18px 60px rgba(0,0,0,.65), inset 0 1px 0 rgba(255,236,190,.14);
 }
 .panel h1 { margin: 6px 0 0; font-size: 56px; text-align: center; font-family: KaiTi, STKaiti, "Kaiti SC", serif; color: #ffe08a; letter-spacing: 8px; }
 .panel h2 { margin: 0 0 12px; font-size: 26px; color: #ffe08a; }
@@ -285,16 +291,3 @@ html, body {
 .next-dealer { margin-top: 6px; font-size: 13px; color: #9fc3b3; }
 .rules p { font-size: 14px; }
 
-.portrait-tip { display: none; }
-@media (orientation: portrait) {
-  .portrait-tip {
-    display: block;
-    position: fixed;
-    left: 0;
-    right: 0;
-    top: 12px;
-    text-align: center;
-    color: #ffe08a;
-    font-size: 14px;
-  }
-}

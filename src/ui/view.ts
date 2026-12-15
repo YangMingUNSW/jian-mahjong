@@ -34,8 +34,8 @@ export interface RenderOpts {
   hideJing?: boolean;
   /** 中控台上翻开了几张精牌，默认 2 */
   jingShown?: number;
-  /** 开局发牌 */
-  deal?: boolean;
+  /** wall：开局码牌墙；deal：从牌墙发牌 */
+  stage?: 'wall' | 'deal';
 }
 
 function div(cls: string, html = ''): HTMLDivElement {
@@ -124,7 +124,7 @@ export class View {
       jingShown: o.jingShown,
       selected: this.selected,
       lastDiscard: this.lastDiscard,
-      deal: o.deal,
+      stage: o.stage,
     });
     for (let seat = 0; seat < 4; seat++) {
       const pos = this.posOf(seat);
@@ -240,12 +240,16 @@ export class View {
     const up = g.upperSettle!;
     const n = g.dice[0] + g.dice[1];
     const title = `${MODE_NAME[g.config.mode]} · 第 ${g.handNo} 局 · ${this.seatLabel(g, g.dealer)}坐庄`;
-    this.setBanner(title, '摇骰子');
-    sfx('dice');
-    await this.table.rollDice(g.dice);
-    this.setBanner(title, `${g.dice[0]} + ${g.dice[1]} = ${n}，从牌墙尾数第 ${n} 墩翻精`);
-    await sleep(800);
+    this.setBanner(title, '庄家掷骰子');
+    await this.table.rollDice(g.dice, this.posOf(g.dealer));
 
+    this.setBanner(title, `${g.dice[0]} + ${g.dice[1]} = ${n} 点 · 发牌`);
+    this.render(g, { stage: 'deal', hideJing: true, jingShown: 0, scoreAdjust: up.delta });
+    for (let b = 0; b < 17; b++) setTimeout(() => sfx('draw'), 150 + b * 170);
+    await sleep(3400);
+
+    this.setBanner(title, `从牌尾数第 ${n} 墩翻精`);
+    await this.table.countStacks();
     const [uz, uf] = g.upperJing;
     this.render(g, { hideJing: true, jingShown: 1, scoreAdjust: up.delta });
     sfx('flip');
@@ -265,15 +269,17 @@ export class View {
     const [jz, jf] = g.jing;
     this.render(g, { hideJing: true, jingShown: 2 });
     sfx('flip');
-    await sleep(520);
+    await sleep(560);
     this.table.fxFlip(g.lowerTile, true);
     sfx('bo');
     this.setBanner(title, `精：${kindName(jz)} 正 · ${kindName(jf)} 副，本局的万能牌`);
-    this.render(g);
-    await sleep(500);
-    this.table.sparkleJing(g, this.human);
-    await sleep(1500);
+    await sleep(1200);
     this.table.hideDice();
+    void this.table.camHome(1000);
+    this.render(g);
+    await sleep(800);
+    this.table.sparkleJing(g, this.human);
+    await sleep(1200);
     this.setBanner(null);
   }
 
