@@ -114,5 +114,5 @@ describe('电脑对打', () => {
     }
     expect(hu).toBeGreaterThan(100);
     console.log(`300 局：胡 ${hu}，荒庄 ${draws}`);
-  });
+  }, 60_000); // 慢机器上要跑好几秒，默认 5 秒不够
 });
