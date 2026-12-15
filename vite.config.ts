@@ -1,6 +1,7 @@
 import { defineConfig } from 'vite';
 
-// base 用相对路径，打包后的 dist/ 放到任何目录都能打开
 export default defineConfig({
   base: './',
+  // three.js 本身就有 600 多 KB（压缩后 160 KB 左右），不用拆
+  build: { chunkSizeWarningLimit: 900 },
 });

@@ -40,21 +40,21 @@ function save() {
 
 const MELD_LABEL = { chi: '吃', peng: '碰', minggang: '杠', bugang: '杠', angang: '暗杠' } as const;
 
-async function show(events: GameEvent[], before: ReturnType<View['snapshot']>) {
+async function show(events: GameEvent[]) {
   for (const e of events) if (e.type === 'discard') view.lastDiscard = e.tile;
   view.render(game);
-  view.animate(before);
   let wait = 0;
   for (const e of events) {
     switch (e.type) {
       case 'discard':
-        sfx('tile');
+        setTimeout(() => sfx('tile'), 230);
         if (e.bo) {
           view.callout(e.seat, '博精', 'bo');
           sfx('bo');
-          wait = Math.max(wait, 650);
+          view.fxBo(e.tile);
+          wait = Math.max(wait, 800);
         } else {
-          wait = Math.max(wait, 280);
+          wait = Math.max(wait, 340);
         }
         break;
       case 'draw':
@@ -64,16 +64,16 @@ async function show(events: GameEvent[], before: ReturnType<View['snapshot']>) {
         const jingGang = e.meld.type === 'angang' && game.isWild(e.meld.tiles[0]);
         const cls = e.meld.type === 'chi' ? 'chi' : e.meld.type === 'peng' ? 'peng' : 'gang';
         view.callout(e.seat, jingGang ? '杠精' : MELD_LABEL[e.meld.type], cls);
+        view.fxMeld(e.meld);
         sfx('call');
-        wait = Math.max(wait, 750);
+        wait = Math.max(wait, 850);
         break;
       }
       case 'hu':
         view.callout(e.seat, e.zimo ? '自摸' : e.qiangGang ? '抢杠' : '胡', 'hu');
-        view.flash();
-        view.shake();
+        view.fxHu(e.seat, e.tile);
         sfx('hu');
-        wait = Math.max(wait, 1600);
+        wait = Math.max(wait, 2400);
         break;
       case 'end':
         if (!e.result.hu) {
@@ -89,9 +89,7 @@ async function show(events: GameEvent[], before: ReturnType<View['snapshot']>) {
 }
 
 async function play(seat: number, a: Action) {
-  const before = view.snapshot();
-  const events = game.act(seat, a);
-  await show(events, before);
+  await show(game.act(seat, a));
 }
 
 function humanTurn(): Promise<Action> {
@@ -182,9 +180,8 @@ async function handLoop() {
     view.lastDiscard = null;
     view.selected = null;
     game.startHand();
-    view.render(game, { scoreAdjust: game.upperSettle!.delta, hideJing: true });
-    view.animate(new Map(), { deal: true });
-    await sleep(1000);
+    view.render(game, { scoreAdjust: game.upperSettle!.delta, hideJing: true, jingShown: 0, deal: true });
+    await sleep(1500);
     await view.intro(game);
     view.render(game);
     while (game.phase !== 'end') await step();
@@ -205,6 +202,9 @@ view.onMenu = async what => {
   } else if (what === 'sound') {
     setMuted(!isMuted());
     view.callout(null, isMuted() ? '音效关' : '音效开', 'small');
+  } else if (what === 'quality') {
+    view.table.setQuality(!view.table.high);
+    view.callout(null, view.table.high ? '画质：高' : '画质：省电', 'small');
   } else if (what === 'restart') {
     if (await view.confirm('重新开始会把总分清零，确定吗？')) {
       localStorage.removeItem(SAVE_KEY);
@@ -215,7 +215,7 @@ view.onMenu = async what => {
 
 async function boot() {
   const saved = load();
-  const choice = AUTO ? 'new' : await view.showStart(saved?.scores ?? null);
+  const [choice] = await Promise.all([AUTO ? 'new' : view.showStart(saved?.scores ?? null), view.table.ready]);
   unlockAudio();
   if (choice === 'continue' && saved) {
     game = new Game({ scores: saved.scores, dealer: saved.dealer });
@@ -226,5 +226,7 @@ async function boot() {
   }
   await handLoop();
 }
+
+if (import.meta.env.DEV) Object.assign(window, { __jm: { view, game: () => game } });
 
 void boot();
