@@ -98,7 +98,7 @@ describe('电脑对打', () => {
       let guard = 0;
       while (g.phase !== 'end') {
         for (const s of g.pendingSeats()) {
-          if (g.phase === 'end') break;
+          if (g.result) break;
           g.act(s, aiDecide(g, s));
         }
         if (++guard > 2000) throw new Error('卡住了');

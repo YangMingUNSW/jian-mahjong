@@ -243,6 +243,7 @@ export class Game {
 
   startHand(): GameEvent[] {
     this.ev = [];
+    if (this.result) this.dealer = this.result.nextDealer;
     this.handNo++;
     this.players = this.players.map(p => newPlayer(p.score));
     const wall = shuffle(Array.from({ length: 136 }, (_, i) => i), this.rng);
@@ -594,7 +595,6 @@ export class Game {
       scores: this.players.map(p => p.score),
       nextDealer,
     };
-    this.dealer = nextDealer;
     this.phase = 'end';
     this.lastDrawn = null;
     this.ev.push({ type: 'end', result: this.result });
