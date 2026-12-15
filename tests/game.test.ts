@@ -1,0 +1,118 @@
+import { describe, expect, it } from 'vitest';
+import { aiDecide } from '../src/ai/ai';
+import { Game } from '../src/engine/game';
+import { parseKinds } from '../src/engine/tiles';
+
+const K = (s: string) => parseKinds(s)[0];
+
+/** 摆好四家的手牌，东家（0）先出 */
+function setup(hands: string[], jing: [string, string]) {
+  const g = new Game({ seed: 1, dealer: 0 });
+  g.startHand();
+  const used = new Map<number, number>();
+  const ids = (s: string) => parseKinds(s).map(k => {
+    const n = used.get(k) ?? 0;
+    if (n >= 4) throw new Error('同一种牌超过 4 张');
+    used.set(k, n + 1);
+    return k * 4 + n;
+  });
+  g.players.forEach((p, i) => {
+    p.hand = ids(hands[i]);
+    p.score = 0;
+  });
+  const taken = new Set(g.players.flatMap(p => p.hand));
+  g.wall = Array.from({ length: 136 }, (_, i) => i).filter(i => !taken.has(i));
+  g.jing = [K(jing[0]), K(jing[1])];
+  g.turn = 0;
+  g.lastDrawn = g.players[0].hand[13];
+  return g;
+}
+
+describe('博精', () => {
+  const hands = [
+    '5s234m678m34p69p45z1s', // 东：14 张，先打 5s（正精）
+    '34s147m258p12367z', // 南：能吃 5s
+    '55s147m147p12345z', // 西：两张 5s，但精不能碰
+    '258m258p9m9p67z189s', // 北
+  ];
+
+  it('精只能吃不能碰，吃了精要记下来', () => {
+    const g = setup(hands, ['5s', '6s']);
+    g.act(0, { type: 'discard', tile: g.players[0].hand[0] });
+    expect(g.players[0].boZheng).toBe(1);
+    expect(g.claimOptionsFor(2)).toBeNull();
+    const o = g.claimOptionsFor(1)!;
+    expect(o.chi).toContainEqual([K('3s'), K('4s')]);
+    g.act(1, { type: 'chi', kinds: [K('3s'), K('4s')] });
+    expect(g.players[1].ateJing).toBe(true);
+    expect(g.players[0].river).toHaveLength(0);
+  });
+
+  const ron = [
+    '1z234m678m34p69p45z1s', // 东：打 1z（东风）
+    '123m456p789p234m1z', // 南：单钓东风
+    '147m147p12345z99s', // 西
+    '258m258p9m9p67z189s', // 北
+  ];
+
+  it('没博过精不能胡别人打的牌', () => {
+    const g = setup(ron, ['9s', '1s']);
+    g.act(0, { type: 'discard', tile: g.players[0].hand[0] });
+    expect(g.claimOptionsFor(1)).toBeNull();
+    expect(g.phase).toBe('turn');
+    expect(g.turn).toBe(1);
+  });
+
+  it('博过精可以点炮胡，博精翻倍', () => {
+    const g = setup(ron, ['9s', '1s']);
+    g.players[1].boFu = 1;
+    g.act(0, { type: 'discard', tile: g.players[0].hand[0] });
+    expect(g.claimOptionsFor(1)?.canHu).toBe(true);
+    g.act(1, { type: 'hu' });
+    const r = g.result!;
+    expect(r.hu?.winner).toBe(1);
+    expect(r.hu?.deguo).toBe(true);
+    // 放炮的东也是庄家：1 × 2 × 2 × 2（德国）× 2（博副精）+ 5 = 21；西、北：1 × 2 × 2 + 5 = 9
+    expect(r.huDelta).toEqual([-21, 39, -9, -9]);
+  });
+
+  it('过胡后到下次摸牌前不能再胡', () => {
+    // 西单钓东风，南不是听牌的人
+    const g = setup([ron[0], ron[2], ron[1], ron[3]], ['9s', '1s']);
+    g.players[2].boFu = 1;
+    g.act(0, { type: 'discard', tile: g.players[0].hand[0] });
+    expect(g.claimOptionsFor(2)?.canHu).toBe(true);
+    for (const s of g.pendingSeats()) g.act(s, { type: 'pass' });
+    expect(g.players[2].passedHu).toBe(true);
+    expect(g.turn).toBe(1);
+  });
+});
+
+describe('电脑对打', () => {
+  it('打 300 局：每局输赢加起来为 0，牌数对得上', () => {
+    let hu = 0;
+    let draws = 0;
+    for (let seed = 1; seed <= 300; seed++) {
+      const g = new Game({ seed });
+      g.startHand();
+      let guard = 0;
+      while (g.phase !== 'end') {
+        for (const s of g.pendingSeats()) {
+          if (g.phase === 'end') break;
+          g.act(s, aiDecide(g, s));
+        }
+        if (++guard > 2000) throw new Error('卡住了');
+      }
+      const r = g.result!;
+      expect(r.total.reduce((a, b) => a + b, 0)).toBe(0);
+      expect(r.scores.reduce((a, b) => a + b, 0)).toBe(0);
+      const tiles = g.wall.length + 2 + g.players.reduce(
+        (n, p) => n + p.hand.length + p.river.length + p.melds.reduce((m, x) => m + x.tiles.length, 0), 0);
+      expect(tiles).toBe(136);
+      if (r.hu) hu++;
+      else draws++;
+    }
+    expect(hu).toBeGreaterThan(100);
+    console.log(`300 局：胡 ${hu}，荒庄 ${draws}`);
+  });
+});
