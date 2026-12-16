@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { chongGuan, HuFactors, huPay, payDelta, settleGang, settleJing } from '../src/engine/scoring';
+import { chongGuan, HuFactors, huPay, payDelta, settleGang, settleJing, settleJingGang } from '../src/engine/scoring';
 
 // 座位 0 东（庄）、1 南、2 西、3 北；例子对应 docs/scoring.md 第 4 节和 docs/bojing.md 第 4 节
 
@@ -40,7 +40,8 @@ describe('scoring.md 的例子', () => {
     expect(settleGang([0, 2, 0, 1])).toEqual([-3, 5, -3, 1]);
   });
   it('例 7：明杠精', () => {
-    expect(settleGang([0, 0, 10, 0])).toEqual([-10, -10, 30, -10]);
+    expect(settleJingGang([2], 0)).toEqual([-20, -10, 40, -10]);
+    expect(settleJingGang([0], 0)).toEqual([60, -20, -20, -20]);
     expect(chongGuan(8)).toBe(40);
   });
 });

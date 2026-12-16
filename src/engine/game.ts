@@ -4,7 +4,7 @@ import {
 } from './hand';
 import { mulberry32, randInt, Rng, shuffle } from './rng';
 import {
-  HuFactors, huPay, JingSettlement, payDelta, settleGang, settleJing,
+  HuFactors, huPay, JingSettlement, payDelta, settleGang, settleJing, settleJingGang,
 } from './scoring';
 import { emptyCounts, Kind, kindOf, nextKind, TileId } from './tiles';
 
@@ -78,7 +78,6 @@ export interface HandResult {
   hu: HuInfo | null;
   upper: JingSettlement;
   lower: JingSettlement;
-  gangPoints: number[];
   gang: number[];
   huDelta: number[];
   /** 本局合计（含开局已结算的上精分） */
@@ -357,15 +356,15 @@ export class Game {
   private computeClaim(s: Seat, tile: TileId, from: Seat, rob: boolean): ClaimOptions | null {
     const p = this.players[s];
     const k = kindOf(tile);
-    const canHu = this.huAllowed(s, false)
+    // 别人打的精：上下翻精里能吃、碰、明杠、胡；博精玩法里谁博出来的精都不能吃、不能胡，只能碰
+    const boJing = !rob && this.config.mode === 'bojing' && this.isWildKind(k);
+    const canHu = !boJing && this.huAllowed(s, false)
       && this.winOptionsFor(p, [...p.hand, tile], tile).length > 0;
     if (rob) return canHu ? { tile, from, rob, canHu, canPeng: false, canGang: false, chi: [] } : null;
-    // 别人打的精：上下翻精里能吃、碰、明杠；博精玩法里谁博出来的精都不能吃碰杠，只能胡
-    const takeJing = !this.isWildKind(k) || this.config.mode === 'fanjing';
     const n = p.hand.filter(t => kindOf(t) === k).length;
-    const canPeng = takeJing && n >= 2;
-    const canGang = takeJing && n >= 3 && this.wall.length > 0;
-    const chi = takeJing && s === (from + 1) % 4 ? chiOptions(p.hand.map(kindOf), k) : [];
+    const canPeng = n >= 2;
+    const canGang = !boJing && n >= 3 && this.wall.length > 0;
+    const chi = !boJing && s === (from + 1) % 4 ? chiOptions(p.hand.map(kindOf), k) : [];
     if (!canHu && !canPeng && !canGang && chi.length === 0) return null;
     return { tile, from, rob, canHu, canPeng, canGang, chi };
   }
@@ -567,19 +566,18 @@ export class Game {
     return settleJing(raw, bao);
   }
 
-  private gangPoints(): number[] {
-    return this.players.map(p => p.melds.reduce((s, m) => {
-      if (m.type !== 'angang' && m.type !== 'minggang' && m.type !== 'bugang') return s;
-      // 4 张精开杠就是杠精，暗杠、明杠、补杠都算
-      if (this.isWild(m.tiles[0])) return s + 10;
-      return s + (m.type === 'angang' ? 2 : 1);
-    }, 0));
+  /** 杠分：普通杠每家付一样多；4 张精开杠就是杠精（暗杠、明杠、补杠都算），庄家参与翻倍 */
+  private gangDelta(): number[] {
+    const kongs = this.players.map(p => p.melds.filter(m => m.type === 'angang' || m.type === 'minggang' || m.type === 'bugang'));
+    const points = kongs.map(ms => ms.reduce((s, m) => (this.isWild(m.tiles[0]) ? s : s + (m.type === 'angang' ? 2 : 1)), 0));
+    const jingKongers = kongs.flatMap((ms, i) => ms.filter(m => this.isWild(m.tiles[0])).map(() => i));
+    const jg = settleJingGang(jingKongers, this.dealer);
+    return settleGang(points).map((v, i) => v + jg[i]);
   }
 
   private finish(hu: HuInfo | null) {
     const lower = this.lowerSettlement();
-    const gangPoints = this.gangPoints();
-    const gang = settleGang(gangPoints);
+    const gang = this.gangDelta();
     const huDelta = hu ? payDelta(hu.pay, hu.winner) : [0, 0, 0, 0];
     this.players.forEach((p, i) => (p.score += lower.delta[i] + gang[i] + huDelta[i]));
     const upper = this.upperSettle!;
@@ -590,7 +588,6 @@ export class Game {
       hu,
       upper,
       lower,
-      gangPoints,
       gang,
       huDelta,
       total: [0, 1, 2, 3].map(i => upper.delta[i] + lower.delta[i] + gang[i] + huDelta[i]),

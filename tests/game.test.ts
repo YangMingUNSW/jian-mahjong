@@ -31,20 +31,31 @@ function setup(hands: string[], jing: [string, string], mode: Mode = 'bojing') {
 }
 
 describe('博精', () => {
-  const hands = [
-    '5s234m678m34p69p45z1s', // 东：14 张，先打 5s（正精）
-    '34s147m258p12367z', // 南：有 3s4s，但博出来的精不能吃
-    '55s147m147p12345z', // 西：两张 5s，但博出来的精不能碰
-    '258m258p9m9p67z189s', // 北
-  ];
-
-  it('博出来的精谁都不能吃碰杠', () => {
-    const g = setup(hands, ['5s', '6s']);
+  it('博出来的精不能吃、不能胡，只能碰', () => {
+    const g = setup([
+      '5s234m678m34p69p45z1s', // 东：先博 5s（正精）
+      '34s123m456m789m11p', // 南：听 2s、5s，也博过精，但博出来的精不能胡、不能吃
+      '55s147m147p12345z', // 西：两张 5s，可以碰
+      '258m258p9m9p67z189s', // 北
+    ], ['5s', '6s']);
+    g.players[1].boZheng = 1;
     g.act(0, { type: 'discard', tile: g.players[0].hand[0] });
     expect(g.players[0].boZheng).toBe(1);
     expect(g.claimOptionsFor(1)).toBeNull();
-    expect(g.claimOptionsFor(2)).toBeNull();
-    // 没人要，直接轮到下家摸牌，精留在东的牌河里
+    expect(g.claimOptionsFor(2)).toMatchObject({ canHu: false, canPeng: true, canGang: false, chi: [] });
+    g.act(2, { type: 'peng' });
+    expect(g.players[2].melds[0]).toMatchObject({ type: 'peng', from: 0 });
+    expect(g.players[0].boZheng).toBe(1);
+  });
+
+  it('没人要的博精留在牌河里，轮到下家摸牌', () => {
+    const g = setup([
+      '5s234m678m34p69p45z1s', // 东：先博 5s
+      '34s147m258p12367z', // 南：有 3s4s 也不能吃
+      '99s147m147p12345z', // 西：没有 5s
+      '258m258p9m9p67z189s', // 北
+    ], ['5s', '6s']);
+    g.act(0, { type: 'discard', tile: g.players[0].hand[0] });
     expect(g.phase).toBe('turn');
     expect(g.turn).toBe(1);
     expect(g.players[0].river).toHaveLength(1);
@@ -143,7 +154,7 @@ describe('上下翻精', () => {
     expect(lower.raw).toEqual([0, 0, 6, 0]);
   });
 
-  it('别人打的精能明杠，算杠精每家 10 分（scoring.md 例 7）', () => {
+  it('别人打的精能明杠，算杠精（scoring.md 例 7）', () => {
     const hands = [
       '5s234m678m34p69p45z1s', // 东：先打 5s（正精）
       '34s147m258p12367z', // 南：能吃
@@ -156,8 +167,9 @@ describe('上下翻精', () => {
     g.act(1, { type: 'pass' });
     g.act(2, { type: 'minggang' });
     expect(g.players[2].melds[0]).toMatchObject({ type: 'minggang', from: 0 });
-    const x = g as unknown as { gangPoints(): number[]; lowerSettlement(): JingSettlement };
-    expect(x.gangPoints()).toEqual([0, 0, 10, 0]);
+    const x = g as unknown as { gangDelta(): number[]; lowerSettlement(): JingSettlement };
+    // 东是庄家：东付 20，南、北各付 10
+    expect(x.gangDelta()).toEqual([-20, -10, 40, -10]);
     expect(x.lowerSettlement().raw[2]).toBe(8);
   });
 });
