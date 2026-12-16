@@ -97,7 +97,9 @@ export function aiClaim(g: Game, seat: Seat, o: ClaimOptions): Action {
   }
   if (o.canPeng) {
     const rest = without([k, k]);
-    if (bestDiscard(g, p, rest, slots - 1, seat).shanten < now) return { type: 'peng' };
+    const after = bestDiscard(g, p, rest, slots - 1, seat).shanten;
+    // 碰别人打的精：精分归自己，牌型不变差就碰
+    if (after < now || (g.isWildKind(k) && after <= now)) return { type: 'peng' };
   }
   for (const kinds of o.chi) {
     // 不拿手里的精去吃

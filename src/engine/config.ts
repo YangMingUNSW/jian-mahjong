@@ -1,9 +1,9 @@
-/** 两种玩法：上下翻精（fanjing）和博精（bojing），见 docs/rules.md 第 1 节 */
+/** 吉安麻将的常规打法上下翻精（fanjing，见 docs/rules.md），和另外一种单独的博精玩法（bojing，见 docs/bojing.md） */
 export type Mode = 'fanjing' | 'bojing';
 
 export const MODE_NAME: Record<Mode, string> = { fanjing: '上下翻精', bojing: '博精' };
 
-/** 各地打法不一样的规则，见 docs/rules.md 第 8 节 */
+/** 各地打法不一样的规则，见 docs/rules.md 第 7 节、docs/bojing.md 第 3 节 */
 export interface RuleConfig {
   mode: Mode;
   /** 博精玩法里没博过精时：zimo 只能自摸，none 不能胡，any 随便胡 */
@@ -15,7 +15,7 @@ export interface RuleConfig {
 }
 
 export const DEFAULT_CONFIG: RuleConfig = {
-  mode: 'bojing',
+  mode: 'fanjing',
   noBoJing: 'zimo',
   cap: 200,
   baoChongGuan: true,

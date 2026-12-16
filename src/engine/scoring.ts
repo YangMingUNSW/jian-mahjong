@@ -46,6 +46,20 @@ export function settleGang(points: number[]): number[] {
   return points.map(p => 4 * p - sum);
 }
 
+/** 杠精：其他三家每家付 10，庄家杠精或者付分的是庄家 ×2。kongers 里每个杠精记一次杠的人 */
+export function settleJingGang(kongers: number[], dealer: number): number[] {
+  const d = [0, 0, 0, 0];
+  for (const s of kongers) {
+    for (let j = 0; j < 4; j++) {
+      if (j === s) continue;
+      const a = s === dealer || j === dealer ? 20 : 10;
+      d[s] += a;
+      d[j] -= a;
+    }
+  }
+  return d;
+}
+
 export interface HuFactors {
   winner: number;
   /** 放炮或被抢杠的人；自摸为 null */

@@ -126,9 +126,11 @@ function humanTurn(): Promise<Action> {
       }
       view.selected = t;
       view.render(game);
-      if (game.isWild(t)) {
+      if (game.isWild(t) && game.config.mode === 'bojing') {
         const z = kindOf(t) === game.jing[0];
         view.setHint(`再点一次打出 = 博精（${z ? '正精：胡牌分 ×4' : '副精：胡牌分 ×2'}）`);
+      } else if (game.isWild(t)) {
+        view.setHint(`再点一次打出 ${kindName(kindOf(t))}（精，打出去没有加成；被吃碰杠走就算对方的精分）`);
       } else {
         view.setHint(`再点一次打出 ${kindName(kindOf(t))}`);
       }
@@ -205,7 +207,7 @@ async function handLoop() {
 
 view.onMenu = async what => {
   if (what === 'rules') {
-    await view.showRules();
+    await view.showRules(game?.config.mode);
   } else if (what === 'sound') {
     setMuted(!isMuted());
     view.callout(null, isMuted() ? '音效关' : '音效开', 'small');
@@ -222,8 +224,9 @@ view.onMenu = async what => {
 
 async function boot() {
   const saved = load();
+  // 早期的存档没记玩法，那时只有博精规则
   const savedMode = saved?.mode ?? 'bojing';
-  const autoMode: Mode = params.get('mode') === 'fanjing' ? 'fanjing' : 'bojing';
+  const autoMode: Mode = params.get('mode') === 'bojing' ? 'bojing' : 'fanjing';
   const startInfo = saved ? { scores: saved.scores, mode: MODE_NAME[savedMode] } : null;
   const [choice] = await Promise.all([AUTO ? autoMode : view.showStart(startInfo), view.table.ready]);
   unlockAudio();
@@ -232,7 +235,7 @@ async function boot() {
     game.handNo = saved.handNo;
   } else {
     if (!AUTO) localStorage.removeItem(SAVE_KEY);
-    game = new Game({ config: { mode: choice === 'fanjing' ? 'fanjing' : 'bojing' } });
+    game = new Game({ config: { mode: choice === 'bojing' ? 'bojing' : 'fanjing' } });
   }
   await handLoop();
 }

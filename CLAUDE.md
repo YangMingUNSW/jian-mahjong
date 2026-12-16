@@ -32,8 +32,8 @@ tests/         测试
 
 ## 规矩
 
-1. 规则和算分以 `docs/rules.md`、`docs/scoring.md` 为准。改规则先改文档，再改代码。
-2. `docs/scoring.md` 里的每个算分例子都有对应的测试，改算分时一起改。
+1. 规则和算分以 `docs/rules.md`、`docs/scoring.md`（吉安麻将，上下翻精）和 `docs/bojing.md`（博精玩法）为准。改规则先改文档，再改代码。
+2. `docs/scoring.md`、`docs/bojing.md` 里的每个算分例子都有对应的测试，改算分时一起改。
 3. 各地打法不一样的规则放进 `src/engine/config.ts` 做开关，不写死。
 4. 引擎通过事件告诉画面发生了什么，画面不直接改引擎的状态。
 

@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { aiDecide } from '../src/ai/ai';
 import { DEFAULT_CONFIG, Mode } from '../src/engine/config';
 import { Game } from '../src/engine/game';
+import type { JingSettlement } from '../src/engine/scoring';
 import { parseKinds } from '../src/engine/tiles';
 
 const K = (s: string) => parseKinds(s)[0];
@@ -30,23 +31,36 @@ function setup(hands: string[], jing: [string, string], mode: Mode = 'bojing') {
 }
 
 describe('博精', () => {
-  const hands = [
-    '5s234m678m34p69p45z1s', // 东：14 张，先打 5s（正精）
-    '34s147m258p12367z', // 南：能吃 5s
-    '55s147m147p12345z', // 西：两张 5s，但精不能碰
-    '258m258p9m9p67z189s', // 北
-  ];
-
-  it('精只能吃不能碰，吃了精要记下来', () => {
-    const g = setup(hands, ['5s', '6s']);
+  it('博出来的精不能吃、不能胡，能碰能明杠', () => {
+    const g = setup([
+      '5s234m678m34p69p45z1s', // 东：先博 5s（正精）
+      '34s123m456m789m11p', // 南：听 2s、5s，也博过精，但博出来的精不能胡、不能吃
+      '555s147m147p1234z', // 西：三张 5s，能碰能杠
+      '258m258p9m9p67z189s', // 北
+    ], ['5s', '6s']);
+    g.players[1].boZheng = 1;
     g.act(0, { type: 'discard', tile: g.players[0].hand[0] });
     expect(g.players[0].boZheng).toBe(1);
-    expect(g.claimOptionsFor(2)).toBeNull();
-    const o = g.claimOptionsFor(1)!;
-    expect(o.chi).toContainEqual([K('3s'), K('4s')]);
-    g.act(1, { type: 'chi', kinds: [K('3s'), K('4s')] });
-    expect(g.players[1].ateJing).toBe(true);
-    expect(g.players[0].river).toHaveLength(0);
+    expect(g.claimOptionsFor(1)).toBeNull();
+    expect(g.claimOptionsFor(2)).toMatchObject({ canHu: false, canPeng: true, canGang: true, chi: [] });
+    g.act(2, { type: 'minggang' });
+    expect(g.players[2].melds[0]).toMatchObject({ type: 'minggang', from: 0 });
+    expect(g.players[0].boZheng).toBe(1);
+    // 明杠的精也是杠精：东是庄家付 20，南、北各付 10
+    expect((g as unknown as { gangDelta(): number[] }).gangDelta()).toEqual([-20, -10, 40, -10]);
+  });
+
+  it('没人要的博精留在牌河里，轮到下家摸牌', () => {
+    const g = setup([
+      '5s234m678m34p69p45z1s', // 东：先博 5s
+      '34s147m258p12367z', // 南：有 3s4s 也不能吃
+      '99s147m147p12345z', // 西：没有 5s
+      '258m258p9m9p67z189s', // 北
+    ], ['5s', '6s']);
+    g.act(0, { type: 'discard', tile: g.players[0].hand[0] });
+    expect(g.phase).toBe('turn');
+    expect(g.turn).toBe(1);
+    expect(g.players[0].river).toHaveLength(1);
   });
 
   const ron = [
@@ -106,7 +120,7 @@ describe('上下翻精', () => {
     expect(g.result!.huDelta).toEqual([-13, 27, -7, -7]);
   });
 
-  it('打出精不算博精，吃了精也没有限制', () => {
+  it('打出精不算博精，别人能吃', () => {
     const hands = [
       '5s234m678m34p69p45z1s',
       '34s147m258p12367z',
@@ -118,16 +132,56 @@ describe('上下翻精', () => {
     expect(ev.find(e => e.type === 'discard')).toMatchObject({ bo: false });
     expect(g.players[0].boZheng).toBe(0);
     g.act(1, { type: 'chi', kinds: [K('3s'), K('4s')] });
-    expect(g.players[1].ateJing).toBe(false);
+    g.act(2, { type: 'pass' });
+    expect(g.players[1].melds).toHaveLength(1);
+  });
+
+  it('别人打的精能碰，碰走的精分算碰的人', () => {
+    const hands = [
+      '5s234m678m34p69p45z1s', // 东：先打 5s（正精）
+      '34s147m258p12367z', // 南：能吃
+      '55s147m147p12345z', // 西：两张 5s，能碰
+      '258m258p9m9p67z189s', // 北
+    ];
+    const g = setup(hands, ['5s', '6s'], 'fanjing');
+    g.act(0, { type: 'discard', tile: g.players[0].hand[0] });
+    expect(g.claimOptionsFor(2)?.canPeng).toBe(true);
+    expect(g.claimOptionsFor(2)?.canGang).toBe(false);
+    g.act(1, { type: 'chi', kinds: [K('3s'), K('4s')] });
+    g.act(2, { type: 'peng' });
+    expect(g.players[2].melds[0]).toMatchObject({ type: 'peng', from: 0 });
+    expect(g.players[0].river).toHaveLength(0);
+    // 三张正精都算西的：2 × 3 = 6；东打出的那张不再算东的
+    const lower = (g as unknown as { lowerSettlement(): JingSettlement }).lowerSettlement();
+    expect(lower.raw).toEqual([0, 0, 6, 0]);
+  });
+
+  it('别人打的精能明杠，算杠精（scoring.md 例 7）', () => {
+    const hands = [
+      '5s234m678m34p69p45z1s', // 东：先打 5s（正精）
+      '34s147m258p12367z', // 南：能吃
+      '555s147m147p1234z', // 西：三张 5s，能明杠
+      '258m258p9m9p67z189s', // 北
+    ];
+    const g = setup(hands, ['5s', '6s'], 'fanjing');
+    g.act(0, { type: 'discard', tile: g.players[0].hand[0] });
+    expect(g.claimOptionsFor(2)?.canGang).toBe(true);
+    g.act(1, { type: 'pass' });
+    g.act(2, { type: 'minggang' });
+    expect(g.players[2].melds[0]).toMatchObject({ type: 'minggang', from: 0 });
+    const x = g as unknown as { gangDelta(): number[]; lowerSettlement(): JingSettlement };
+    // 东是庄家：东付 20，南、北各付 10
+    expect(x.gangDelta()).toEqual([-20, -10, 40, -10]);
+    expect(x.lowerSettlement().raw[2]).toBe(8);
   });
 });
 
 describe('电脑对打', () => {
-  it('打 300 局：每局输赢加起来为 0，牌数对得上', () => {
+  it('打 300 局（两种玩法各一半）：每局输赢加起来为 0，牌数对得上', () => {
     let hu = 0;
     let draws = 0;
     for (let seed = 1; seed <= 300; seed++) {
-      const g = new Game({ seed });
+      const g = new Game({ seed, config: { mode: seed % 2 ? 'fanjing' : 'bojing' } });
       g.startHand();
       let guard = 0;
       while (g.phase !== 'end') {
