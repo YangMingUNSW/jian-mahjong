@@ -135,13 +135,13 @@ export class Post {
       const c = tex.sample(q).level(0).rgb.toVar();
       If(blur.greaterThanEqual(0.35), () => {
         const acc = vec3(0).toVar();
-        Loop(16, ({ i }) => {
+        Loop(8, ({ i }) => {
           const fi = float(i);
           const a = fi.mul(2.39996);
-          const r = sqrt(fi.add(0.5)).mul(0.25);
+          const r = sqrt(fi.add(0.5)).mul(0.354);
           acc.addAssign(tex.sample(q.add(vec2(cos(a), sin(a)).mul(r).mul(blur).div(uRes))).level(0).rgb);
         });
-        c.assign(acc.div(16));
+        c.assign(acc.div(8));
       });
       return c;
     };
@@ -158,7 +158,7 @@ export class Post {
         uv.subAssign(d.div(dist.max(1e-4)).div(asp).mul(k).mul(0.03));
       });
       // 画面上方是牌桌远端，轻微虚化
-      const blur = uTilt.mul(float(1).sub(smoothstep(0, 0.3, uv.y))).toVar();
+      const blur = uTilt.mul(float(1).sub(smoothstep(0, 0.16, uv.y))).toVar();
       const col = sample3(uv, blur).toVar();
       If(uCA.greaterThan(0.0001), () => {
         const o = uv.sub(0.5).mul(uCA);
@@ -179,14 +179,14 @@ export class Post {
     this.high = high;
     this.pipe.outputNode = high ? this.highNode : this.lowNode;
     this.pipe.needsUpdate = true;
-    this.uTilt.value = high ? 7 : 0;
-    this.uGrain.value = high ? 0.028 : 0;
+    this.uTilt.value = high ? 2 : 0;
+    this.uGrain.value = high ? 0.016 : 0;
   }
 
   setSize(w: number, h: number, pr: number) {
     this.uRes.value.set(w * pr, h * pr);
     // 虚化半径按 1080p 定的，分辨率高了跟着放大
-    if (this.high) this.uTilt.value = (7 * (h * pr)) / 1080;
+    if (this.high) this.uTilt.value = (2 * (h * pr)) / 1080;
   }
 
   /** 冲击波：屏幕上的位置（0..1，左上为原点） */

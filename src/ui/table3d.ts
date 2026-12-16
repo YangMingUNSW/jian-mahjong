@@ -23,8 +23,8 @@ const WALL_Z = 9.7;
 const HAND_Z = 12;
 const ME_Z = 12.55;
 const RIVER_Z = 3.75;
-const TILT = 0.42;
-const ME = 1.2; // 自己的手牌放大一点
+const TILT = 0.52;
+const ME = 1.32; // 自己的手牌放大一点
 const ME_COMPACT = 1.65; // 手机上再大一点，手指好点
 const QUALITY_KEY = 'jian-mahjong-quality';
 const WINDS = ['东', '南', '西', '北'];
@@ -181,7 +181,8 @@ export class Table3D {
   constructor(host: HTMLElement) {
     // 没选过画质时：电脑默认高画质，手机默认省电
     const q = readLocal(QUALITY_KEY);
-    this.high = q ? q !== 'low' : !(matchMedia('(pointer: coarse)').matches && Math.min(innerWidth, innerHeight) < 560);
+    const phone = matchMedia('(pointer: coarse)').matches && Math.min(innerWidth, innerHeight) < 560;
+    this.high = q ? q !== 'low' : !phone;
     // WebGPU 渲染器；浏览器不支持 WebGPU 时它自己退回 WebGL 2
     const r = new THREE.WebGPURenderer({ antialias: false, powerPreference: 'high-performance' });
     r.toneMapping = THREE.ACESFilmicToneMapping;
@@ -201,7 +202,8 @@ export class Table3D {
     sc.add(this.fx.root, this.dice.root);
     this.dice.onHit = () => sfx('clack');
 
-    this.kit = new TileKit();
+    // 手机省电模式开局只生成 256 宽的牌面，两种画质共用到本次退出。
+    this.kit = new TileKit(phone && !this.high ? 256 : 512);
     for (let id = 0; id < 136; id++) {
       const parts = this.kit.make(kindOf(id));
       parts.body.userData.id = parts.face.userData.id = id;
@@ -285,6 +287,10 @@ export class Table3D {
   }
 
   // ---------------- 牌墙 ----------------
+
+  prepareHand(g: Game) {
+    this.plan = this.makePlan(g);
+  }
 
   private makePlan(g: Game): Plan {
     const n = g.dice[0] + g.dice[1];
@@ -527,7 +533,7 @@ export class Table3D {
   }
 
   sync(g: Game, o: SyncOpts) {
-    if (o.stage === 'wall' || !this.plan || this.plan.handNo !== g.handNo) this.plan = this.makePlan(g);
+    if (!this.plan || this.plan.handNo !== g.handNo) this.prepareHand(g);
     this.lastSync = { g, o };
     const now = performance.now();
     if (o.stage === 'wall' || o.stage === 'quick') {

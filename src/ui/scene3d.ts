@@ -111,7 +111,7 @@ export class Room {
   /** 灯下的烟雾（体积光的材质，深度由后期接上） */
   readonly haze: THREE.VolumeNodeMaterial;
   /** 烟有多浓 */
-  readonly hazeAmount = uniform(0.12);
+  readonly hazeAmount = uniform(0.065);
   /** 骰子要碰的东西（中控台、桌边） */
   readonly colliders: Box[] = [];
   /** 环境贴图和材质贴图都加载好 */
@@ -148,6 +148,10 @@ export class Room {
     spot.layers.enable(HAZE_LAYER);
     scene.add(spot, spot.target);
     this.spot = spot;
+    // 从玩家一侧补一点冷光，保留暖灯下的阴影，让竖着的手牌也看得清。
+    const fill = new THREE.DirectionalLight('#deefff', 0.48);
+    fill.position.set(-3, 6, 16);
+    scene.add(fill);
 
     // 烟雾：一个盒子罩住灯和牌桌之间的空间，光线一步步穿过去，按烟的浓淡和灯光（带阴影）累积
     const haze = new THREE.VolumeNodeMaterial();
@@ -312,9 +316,9 @@ export class Room {
       x.shadowColor = color;
       x.shadowBlur = blur;
     };
-    glow('rgba(255,190,80,.9)', 28);
+    glow('rgba(255,190,80,.55)', 14);
     x.fillStyle = '#ffd772';
-    x.font = '800 220px "Segoe UI",system-ui,sans-serif';
+    x.font = '800 240px "Segoe UI",system-ui,sans-serif';
     x.fillText(String(info.left), C, C - 150);
     glow('rgba(0,0,0,0)', 0);
     x.fillStyle = '#86c9ad';

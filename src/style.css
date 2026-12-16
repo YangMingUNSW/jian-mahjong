@@ -422,6 +422,8 @@ html, body {
 .compact .welcome label { margin-top: 10px; }
 .compact .welcome [role=status] { bottom: 21px; }
 
+.panel:has(.confirm) { width: 520px; text-align: center; }
+.panel .confirm { font-size: 18px; }
 .panel:has(.choose-hu) { width: 590px; text-align: center; }
 .choose-hu + .foot { flex-direction: column; gap: 12px; }
 .choose-hu + .foot button { justify-content: center; min-height: 52px; font-size: 21px; }

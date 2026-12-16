@@ -1,3 +1,4 @@
+import type { Level } from '../ai/ai';
 import { readLocal, writeLocal } from '../storage';
 import type { Game, HandResult, HuInfo, Seat, Ting, TingWait } from '../engine/game';
 import { MODE_NAME, Mode } from '../engine/config';
@@ -181,6 +182,7 @@ export class View {
   private sh = H;
   /** 开局演完了：精框里只留本局的正副精 */
   private playing = false;
+  level: Level = readLocal('jian-mahjong-level') === 'smart' ? 'smart' : 'classic';
   quick = readLocal('jian-mahjong-quick') === '1';
   private clickCb: ((t: TileId) => void) | null = null;
   human: Seat = 0;
@@ -204,10 +206,13 @@ export class View {
     this.actions = div('actions');
     this.hint = div('hint');
     this.banner = div('banner');
-    // 菜单平时收成一个小按钮，点开才有规则、音效、画质、重开
+    // 菜单平时收成一个小按钮，点开才有规则、音效、画质、电脑和重开
     const menu = div('menu', '<button class="mt" aria-label="菜单">☰</button><div class="ml">'
       + '<button data-m="rules">规则</button><button data-m="sound">音效</button>'
-      + '<button data-m="quality">画质</button><button data-m="restart">重开</button></div>');
+      + '<button data-m="quality">画质</button><button data-m="level"></button><button data-m="restart">重开</button></div>');
+    const level = menu.querySelector<HTMLButtonElement>('[data-m="level"]')!;
+    const levelText = () => `电脑 · ${this.level === 'smart' ? '进阶' : '经典'}`;
+    level.textContent = levelText();
     menu.addEventListener('click', e => {
       const b = (e.target as HTMLElement).closest('button');
       if (!b) return;
@@ -217,6 +222,13 @@ export class View {
       }
       menu.classList.remove('open');
       const m = b.dataset.m;
+      if (m === 'level') {
+        this.level = this.level === 'smart' ? 'classic' : 'smart';
+        level.textContent = levelText();
+        writeLocal('jian-mahjong-level', this.level);
+        this.callout(null, levelText(), 'small');
+        return;
+      }
       if (m) this.onMenu?.(m as 'rules' | 'sound' | 'quality' | 'restart');
     });
     // 点别处收起
@@ -521,6 +533,13 @@ export class View {
 
   // ---------------- 开局翻精 ----------------
 
+  async resumeHand(g: Game) {
+    this.playing = true;
+    this.render(g, { stage: 'quick' });
+    this.setTing(g.tingFor(this.human));
+    await sleep(700);
+  }
+
   async intro(g: Game, quick: boolean) {
     this.playing = false;
     this.scoreHold = g.upperSettle!.delta;
@@ -739,21 +758,21 @@ export class View {
   }
 
   async confirm(text: string): Promise<boolean> {
-    const v = await this.modal(`<p style="font-size:18px;text-align:center">${text}</p>`,
+    const v = await this.modal(`<p class="confirm">${text}</p>`,
       [{ label: '确定', cls: 'primary', value: 'yes' }, { label: '取消', value: 'no' }]);
     return v === 'yes';
   }
 
   /** 选玩法的同时预热牌桌，点下按钮时就解锁手机音效。 */
-  async showStart(saved: { scores: number[]; mode: string; handNo: number } | null): Promise<'continue' | Mode> {
+  async showStart(saved: { scores: number[]; mode: string; handNo: number; active: boolean } | null): Promise<'continue' | Mode> {
     const m = div('modal lobby', `
       <div class="welcome">
         <div class="crest" aria-hidden="true">${[32, 31, 33].map(k => tileHtml(k)).join('')}</div>
         <h1>吉安麻将</h1>
         <div class="tag">一人对战三家电脑</div>
         ${saved ? `<button class="resume" data-mode="continue">
-          <strong>接着打</strong><span>${saved.mode} · 第 ${saved.handNo + 1} 局</span>
-          <span>${saved.scores.map((v, i) => `${NAMES[i]} ${v}`).join('　')}</span></button>` : ''}
+          <strong>${saved.active ? '恢复牌局' : '接着打'}</strong><span>${saved.mode} · 第 ${saved.handNo + 1} 局</span>
+          <span>${saved.active ? '开局前　' : ''}${saved.scores.map((v, i) => `${NAMES[i]} ${v}`).join('　')}</span></button>` : ''}
         <div class="modes">
           <button data-mode="fanjing"><strong>${saved ? '新开 · ' : ''}上下翻精</strong>
             <span>上精算分，下精当万能牌<br>可以自摸，也能胡别人打的牌</span></button>
@@ -768,11 +787,15 @@ export class View {
     const status = m.querySelector<HTMLElement>('[role="status"]')!;
     const choice = new Promise<'continue' | Mode>(resolve => {
       for (const btn of m.querySelectorAll('button')) {
-        btn.onclick = () => {
+        btn.onclick = async () => {
           unlockAudio();
+          m.inert = true;
+          if (saved && btn.dataset.mode !== 'continue' && !await this.confirm('新开一桌会清除上次的牌局和总分，确定吗？')) {
+            m.inert = false;
+            return;
+          }
           this.quick = toggle.checked;
           writeLocal('jian-mahjong-quick', this.quick ? '1' : '0');
-          m.inert = true;
           status.textContent = '正在准备牌桌…';
           resolve(btn.dataset.mode as 'continue' | Mode);
         };
