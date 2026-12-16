@@ -526,7 +526,9 @@ export class Game {
     for (const o of options) {
       const f: HuFactors = {
         winner: s, from, dealer: this.dealer, base: SHAPE_BASE[o.shape], deguo: o.deguo,
-        jingDiao, gangKai: zimo && this.afterKong, qiangGang: rob, tianHu, diHu,
+        // 十三烂、七星十三烂没有精钓
+        jingDiao: jingDiao && o.shape !== 'shisanlan' && o.shape !== 'qixing',
+        gangKai: zimo && this.afterKong, qiangGang: rob, tianHu, diHu,
         boZheng: p.boZheng, boFu: p.boFu,
       };
       const pay = huPay(f, this.config.cap);
