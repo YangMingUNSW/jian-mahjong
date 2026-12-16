@@ -363,11 +363,11 @@ export class Game {
     const canHu = this.huAllowed(s, false)
       && this.winOptionsFor(p, [...p.hand, tile], tile).length > 0;
     if (rob) return canHu ? { tile, from, rob, canHu, canPeng: false, canGang: false, chi: [] } : null;
-    // 别人打的精：上下翻精里能吃能碰，博精玩法里只能吃；都不能明杠
-    const wildKind = this.isWildKind(k);
+    // 别人打的精：上下翻精里能吃、碰、明杠，博精玩法里只能吃
+    const takeJing = !this.isWildKind(k) || this.config.mode === 'fanjing';
     const n = p.hand.filter(t => kindOf(t) === k).length;
-    const canPeng = (!wildKind || this.config.mode === 'fanjing') && n >= 2;
-    const canGang = !wildKind && n >= 3 && this.wall.length > 0;
+    const canPeng = takeJing && n >= 2;
+    const canGang = takeJing && n >= 3 && this.wall.length > 0;
     const chi = s === (from + 1) % 4 ? chiOptions(p.hand.map(kindOf), k) : [];
     if (!canHu && !canPeng && !canGang && chi.length === 0) return null;
     return { tile, from, rob, canHu, canPeng, canGang, chi };
@@ -573,9 +573,10 @@ export class Game {
 
   private gangPoints(): number[] {
     return this.players.map(p => p.melds.reduce((s, m) => {
-      if (m.type === 'angang') return s + (this.isWild(m.tiles[0]) ? 10 : 2);
-      if (m.type === 'minggang' || m.type === 'bugang') return s + 1;
-      return s;
+      if (m.type !== 'angang' && m.type !== 'minggang' && m.type !== 'bugang') return s;
+      // 4 张精开杠就是杠精，暗杠、明杠、补杠都算
+      if (this.isWild(m.tiles[0])) return s + 10;
+      return s + (m.type === 'angang' ? 2 : 1);
     }, 0));
   }
 

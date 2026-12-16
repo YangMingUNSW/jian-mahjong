@@ -39,6 +39,10 @@ describe('scoring.md 的例子', () => {
   it('例 6：杠分', () => {
     expect(settleGang([0, 2, 0, 1])).toEqual([-3, 5, -3, 1]);
   });
+  it('例 7：明杠精', () => {
+    expect(settleGang([0, 0, 10, 0])).toEqual([-10, -10, 30, -10]);
+    expect(chongGuan(8)).toBe(40);
+  });
 });
 
 describe('bojing.md 的例子', () => {

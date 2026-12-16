@@ -38,7 +38,7 @@ describe('博精', () => {
     '258m258p9m9p67z189s', // 北
   ];
 
-  it('精只能吃不能碰，吃了精要记下来', () => {
+  it('精只能吃不能碰杠，吃了精要记下来', () => {
     const g = setup(hands, ['5s', '6s']);
     g.act(0, { type: 'discard', tile: g.players[0].hand[0] });
     expect(g.players[0].boZheng).toBe(1);
@@ -142,6 +142,24 @@ describe('上下翻精', () => {
     // 三张正精都算西的：2 × 3 = 6；东打出的那张不再算东的
     const lower = (g as unknown as { lowerSettlement(): JingSettlement }).lowerSettlement();
     expect(lower.raw).toEqual([0, 0, 6, 0]);
+  });
+
+  it('别人打的精能明杠，算杠精每家 10 分（scoring.md 例 7）', () => {
+    const hands = [
+      '5s234m678m34p69p45z1s', // 东：先打 5s（正精）
+      '34s147m258p12367z', // 南：能吃
+      '555s147m147p1234z', // 西：三张 5s，能明杠
+      '258m258p9m9p67z189s', // 北
+    ];
+    const g = setup(hands, ['5s', '6s'], 'fanjing');
+    g.act(0, { type: 'discard', tile: g.players[0].hand[0] });
+    expect(g.claimOptionsFor(2)?.canGang).toBe(true);
+    g.act(1, { type: 'pass' });
+    g.act(2, { type: 'minggang' });
+    expect(g.players[2].melds[0]).toMatchObject({ type: 'minggang', from: 0 });
+    const x = g as unknown as { gangPoints(): number[]; lowerSettlement(): JingSettlement };
+    expect(x.gangPoints()).toEqual([0, 0, 10, 0]);
+    expect(x.lowerSettlement().raw[2]).toBe(8);
   });
 });
 
