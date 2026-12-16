@@ -1,10 +1,12 @@
-import type { Game, HandResult, Meld, Seat } from '../engine/game';
+import type { Game, HandResult, HuInfo, Seat, Ting, TingWait } from '../engine/game';
 import { MODE_NAME, Mode } from '../engine/config';
 import { SHAPE_BASE, SHAPE_NAME } from '../engine/hand';
 import { huLabels } from '../engine/scoring';
 import { Kind, kindName, kindOf, TileId } from '../engine/tiles';
+import { Ceremony } from './ceremony';
+import { fan, HuStyle, huStyle } from './huStyle';
 import { sfx } from './sound';
-import { Table3D } from './table3d';
+import { SyncOpts, Table3D } from './table3d';
 import { faceSvg } from './tileface';
 
 // 画面：底层是 3D 牌桌（table3d.ts），上面盖一层网页元素：名牌、精牌、按钮、提示、大字和弹窗。
@@ -15,12 +17,13 @@ export const H = 720;
 const NAMES = ['你', '下家', '对家', '上家'];
 const WINDS = ['东', '南', '西', '北'];
 const CALLOUT_AT: [number, number][] = [[640, 455], [1010, 330], [640, 175], [270, 330]];
-const MELD_COLOR = { chi: '#7dffb0', peng: '#7ab8ff', minggang: '#d38cff', bugang: '#d38cff', angang: '#d38cff' } as const;
 
 export const sleep = (ms: number) => new Promise<void>(r => setTimeout(r, ms));
 
 export interface Btn {
   label: string;
+  /** 按钮上第二行的小字 */
+  sub?: string;
   cls?: string;
   tiles?: Kind[];
   onClick: () => void;
@@ -38,8 +41,10 @@ export interface RenderOpts {
   stage?: 'wall' | 'deal';
 }
 
+const addArr = (a: number[], b: number[]) => a.map((x, i) => x + b[i]);
+
 // 喊字用的毛笔字体（马善政毛笔楷书，OFL，只截了用到的字），见 CREDITS.md
-const brush = new FontFace('JM Brush', `url(${import.meta.env.BASE_URL}media/fonts/mashanzheng-callout.woff2)`);
+const brush = new FontFace('JM Brush', `url(${import.meta.env.BASE_URL}media/fonts/brush-callout.woff2)`);
 document.fonts.add(brush);
 void brush.load().catch(() => undefined);
 
@@ -102,6 +107,44 @@ function div(cls: string, html = ''): HTMLDivElement {
 
 const tileHtml = (k: Kind, cls = '') => `<div class="t ${cls}">${faceSvg(k)}</div>`;
 
+const paySum = (h: HuInfo) => h.pay.reduce((a, b) => a + b, 0);
+
+/** 一把胡牌的简要说明：牌型和德国、精钓这些名堂 */
+export function huBrief(h: HuInfo): string {
+  const tags = [h.tianHu && '天胡', h.diHu && '地胡', h.deguo && '德国', h.jingDiao && '精钓', h.gangKai && '杠开', h.qiangGang && '抢杠']
+    .filter(Boolean);
+  return [SHAPE_NAME[h.shape], ...tags].join(' · ');
+}
+
+/** 胡牌按钮上的小字 */
+export function huSub(h: HuInfo | null): string | undefined {
+  return h ? `${huBrief(h)} · +${paySum(h)}` : undefined;
+}
+
+/** 听牌面板：等哪些牌、各剩几张、胡成什么、自摸和点炮各赢多少 */
+function tingHtml(t: Ting, title: string): string {
+  const best = (w: TingWait) => Math.max(w.zimo ? paySum(w.zimo) : 0, w.dianpao ? paySum(w.dianpao) : 0);
+  const left = t.waits.reduce((a, w) => a + w.left, 0);
+  const many = t.waits.length > 9;
+  const ws = many ? [...t.waits].sort((a, b) => best(b) - best(a) || a.kind - b.kind).slice(0, 8) : t.waits;
+  const top = Math.max(...t.waits.map(best));
+  const item = (w: TingWait) => {
+    const h = w.zimo ?? w.dianpao;
+    const pts = !w.zimo && !w.dianpao ? '<span class="no">还没博精，胡不了</span>'
+      : (w.zimo ? `自摸 <b>+${paySum(w.zimo)}</b>` : '')
+        + (w.dianpao ? `${w.zimo ? '<br>' : ''}点炮 <b>+${paySum(w.dianpao)}</b>` : '<br><span class="no">只能自摸</span>');
+    const tags = h ? huBrief(h).split(' · ').slice(1).join(' ') : '';
+    return `<div class="w${w.left ? '' : ' none'}${best(w) === top && t.waits.length > 1 ? ' best' : ''}">`
+      + `<div class="t">${faceSvg(w.kind)}</div><div class="left">剩 ${w.left} 张</div>`
+      + `<div class="shape">${h ? SHAPE_NAME[h.shape] : ''}</div><div class="tags">${tags}</div><div class="pts">${pts}</div></div>`;
+  };
+  const head = t.jingDiao
+    ? `${title} · <b>精钓</b>：摸到什么都胡（只能自摸）`
+    : `${title} · 听 ${t.waits.length} 种，还剩 ${left} 张`;
+  return `<div class="th">${head}</div><div class="ws">${ws.map(item).join('')}`
+    + (many ? `<div class="more">还有 ${t.waits.length - ws.length} 种</div>` : '') + '</div>';
+}
+
 export class View {
   readonly stage: HTMLDivElement;
   readonly table: Table3D;
@@ -111,6 +154,18 @@ export class View {
   private actions: HTMLDivElement;
   private hint: HTMLDivElement;
   private banner: HTMLDivElement;
+  private tingMarks: HTMLDivElement;
+  private tingPanel: HTMLDivElement;
+  private tingChip: HTMLButtonElement;
+  private markIds: TileId[] = [];
+  private standing: Ting | null = null;
+  private chipOpen = false;
+  private ceremony: Ceremony;
+  private last: { g: Game; o: RenderOpts } | null = null;
+  /** 结算精分时亮在各家面前的精 */
+  private spot: SyncOpts['spot'];
+  /** 名牌上的分先扣掉这些（结算演出里分数一笔笔"到账"） */
+  scoreHold: number[] | null = null;
   private scale = 1;
   private clickCb: ((t: TileId) => void) | null = null;
   human: Seat = 0;
@@ -142,14 +197,39 @@ export class View {
       if (m) this.onMenu?.(m as 'rules' | 'sound' | 'quality' | 'restart');
     });
     this.fx = div('fx');
-    this.stage.append(this.jingBox, this.actions, this.hint, this.banner, menu, this.fx);
+    this.tingMarks = div('tingmarks');
+    this.tingPanel = div('tingpanel');
+    this.tingChip = document.createElement('button');
+    this.tingChip.className = 'tingchip';
+    this.tingChip.onclick = ev => {
+      ev.stopPropagation();
+      this.chipOpen = !this.chipOpen;
+      this.showTing(this.chipOpen ? this.standing : null, '听牌');
+    };
+    this.stage.append(this.tingMarks, this.jingBox, this.actions, this.hint, this.tingPanel, this.tingChip, this.banner, menu, this.fx);
     root.appendChild(this.stage);
     const fit = () => {
       this.scale = Math.min(window.innerWidth / W, window.innerHeight / H);
       this.stage.style.transform = `translate(-50%, -50%) scale(${this.scale})`;
+      // 等 3D 那边按新尺寸改完镜头再摆标记
+      requestAnimationFrame(() => this.placeTingMarks());
     };
     window.addEventListener('resize', fit);
     fit();
+    this.ceremony = new Ceremony({
+      stage: this.stage,
+      table: this.table,
+      scale: () => this.scale,
+      posOf: s => this.posOf(s),
+      plateCenter: s => {
+        const pl = this.plates[this.posOf(s)];
+        return { x: pl.offsetLeft + pl.offsetWidth / 2, y: pl.offsetTop + pl.offsetHeight / 2 };
+      },
+      shortName: s => NAMES[this.posOf(s)],
+      seatLabel: (g, s) => this.seatLabel(g, s),
+      floatDeltas: d => this.floatDeltas(d),
+      setBanner: (t, sub) => this.setBanner(t, sub),
+    });
   }
 
   get onTileClick(): ((t: TileId) => void) | null {
@@ -172,6 +252,7 @@ export class View {
   // ---------------- 绘制 ----------------
 
   render(g: Game, o: RenderOpts = {}) {
+    this.last = { g, o };
     this.table.sync(g, {
       human: this.human,
       reveal: o.reveal,
@@ -180,11 +261,12 @@ export class View {
       selected: this.selected,
       lastDiscard: this.lastDiscard,
       stage: o.stage,
+      spot: this.spot,
     });
     for (let seat = 0; seat < 4; seat++) {
       const pos = this.posOf(seat);
       const p = g.players[seat];
-      const score = p.score - (o.scoreAdjust?.[seat] ?? 0);
+      const score = p.score - ((o.scoreAdjust ?? this.scoreHold)?.[seat] ?? 0);
       const bo = p.boZheng + p.boFu;
       const mult = 4 ** p.boZheng * 2 ** p.boFu;
       const bojing = g.config.mode === 'bojing';
@@ -203,6 +285,53 @@ export class View {
       + (showJing ? tileHtml(g.jing[0], 'jz') + tileHtml(g.jing[1], 'jf') : '<div class="t back"></div><div class="t back"></div>')
       + '<span class="lbl up">上精</span>'
       + (js >= 1 ? tileHtml(g.upperJing[0]) : '<div class="t back"></div>');
+    this.placeTingMarks();
+  }
+
+  /** 按上一次的样子再画一遍（分数、亮精变了的时候） */
+  private rerender() {
+    if (this.last) this.render(this.last.g, { ...this.last.o, stage: undefined, scoreAdjust: undefined });
+  }
+
+  // ---------------- 听牌提示 ----------------
+
+  /** 打掉以后能听牌的那几张手牌，头上标个小箭头 */
+  setTingMarks(ids: TileId[]) {
+    this.markIds = ids;
+    this.placeTingMarks();
+  }
+
+  private placeTingMarks() {
+    const layer = this.tingMarks;
+    while (layer.children.length < this.markIds.length) layer.appendChild(div('tingmark'));
+    while (layer.children.length > this.markIds.length) layer.lastChild!.remove();
+    if (!this.markIds.length) return;
+    const r = this.stage.getBoundingClientRect();
+    this.markIds.forEach((id, i) => {
+      const p = this.table.tileTopScreen(id);
+      const e = layer.children[i] as HTMLElement;
+      e.style.left = `${(p.x - r.left) / this.scale}px`;
+      e.style.top = `${(p.y - r.top) / this.scale}px`;
+    });
+  }
+
+  /** 听牌面板：选中一张牌时显示打掉它能听什么；ting 为 null 就收起 */
+  showTing(ting: Ting | null, title = '') {
+    if (!ting) {
+      this.tingPanel.classList.remove('show');
+      return;
+    }
+    this.tingPanel.innerHTML = tingHtml(ting, title);
+    this.tingPanel.classList.add('show');
+  }
+
+  /** 听牌以后名牌上方常驻一个"听"，点开看等哪些牌；剩几张跟着牌局更新 */
+  setTing(ting: Ting | null) {
+    this.standing = ting;
+    this.tingChip.classList.toggle('show', !!ting);
+    if (ting) this.tingChip.innerHTML = `听<small>${ting.jingDiao ? '精钓' : `${ting.waits.length} 种`}</small>`;
+    if (!ting) this.chipOpen = false;
+    if (this.chipOpen) this.showTing(ting, '听牌');
   }
 
   setHint(text: string) {
@@ -215,7 +344,7 @@ export class View {
     for (const b of btns) {
       const e = document.createElement('button');
       e.className = `btn ${b.cls ?? ''}`;
-      e.innerHTML = `<span>${b.label}</span>`
+      e.innerHTML = `<span class="lb">${b.label}${b.sub ? `<small>${b.sub}</small>` : ''}</span>`
         + (b.tiles ? `<span class="mini">${b.tiles.map(k => `<i class="t">${faceSvg(k)}</i>`).join('')}</span>` : '');
       e.onclick = ev => {
         ev.stopPropagation();
@@ -236,14 +365,25 @@ export class View {
 
   // ---------------- 特效 ----------------
 
+  /** cls 里 small 是提示（普通字体），plain 是吃碰（只有字，没有墨和光） */
   callout(seat: Seat | null, text: string, cls = '') {
     const hu = cls.includes('hu');
     const [x, y] = seat === null || hu ? [640, 330] : CALLOUT_AT[this.posOf(seat)];
     const small = cls.includes('small');
-    const e = div(`callout ${cls}`, `${hu ? '<i class="rays"></i>' : ''}${small ? '' : '<i class="swipe"></i>'}<span class="word"><b>${text}</b></span>`);
+    const plain = cls.includes('plain');
+    const e = div(`callout ${cls}`, `${hu ? '<i class="rays"></i>' : ''}${small || plain ? '' : '<i class="swipe"></i>'}<span class="word"><b>${small ? text : fan(text)}</b></span>`);
     e.style.left = `${x}px`;
     e.style.top = `${y}px`;
     this.fx.appendChild(e);
+    if (plain) {
+      e.animate([
+        { opacity: 0, transform: 'translate(-50%,-40%) scale(.92)' },
+        { opacity: 1, transform: 'translate(-50%,-50%) scale(1)', offset: 0.14 },
+        { opacity: 1, transform: 'translate(-50%,-50%) scale(1)', offset: 0.78 },
+        { opacity: 0, transform: 'translate(-50%,-56%) scale(1)' },
+      ], { duration: 1000, easing: 'ease-out' }).onfinish = () => e.remove();
+      return;
+    }
     const dur = hu ? 2000 : small ? 1100 : 1250;
     e.animate([
       { opacity: 0, transform: 'translate(-50%,-50%)' },
@@ -307,13 +447,15 @@ export class View {
     setTimeout(() => this.table.fxBo(tile), 300);
   }
 
-  fxMeld(m: Meld) {
-    setTimeout(() => this.table.fxMeld(m.tiles, MELD_COLOR[m.type]), 300);
+  /** 杠的特效，等牌落下去再放 */
+  fxGang(tiles: TileId[], kind: 'ming' | 'an' | 'jing') {
+    setTimeout(() => this.table.fxGang(tiles, kind), 260);
   }
 
-  fxHu(tile: TileId) {
+  /** 胡牌：from 是放炮或被抢杠的人，自摸为 null */
+  fxHu(tile: TileId, st: HuStyle, from: Seat | null) {
     this.flash();
-    this.table.fxHu(tile);
+    this.table.fxHu(tile, st, from === null ? null : this.posOf(from));
   }
 
   // ---------------- 开局翻精 ----------------
@@ -326,27 +468,30 @@ export class View {
     await this.table.rollDice(g.dice, this.posOf(g.dealer));
 
     this.setBanner(title, `${g.dice[0]} + ${g.dice[1]} = ${n} 点 · 发牌`);
-    this.render(g, { stage: 'deal', hideJing: true, jingShown: 0, scoreAdjust: up.delta });
+    this.render(g, { stage: 'deal', hideJing: true, jingShown: 0 });
     for (let b = 0; b < 17; b++) setTimeout(() => sfx('draw'), 150 + b * 170);
     await sleep(3400);
 
     this.setBanner(title, `从牌尾数第 ${n} 墩翻精`);
     await this.table.countStacks();
     const [uz, uf] = g.upperJing;
-    this.render(g, { hideJing: true, jingShown: 1, scoreAdjust: up.delta });
+    this.render(g, { hideJing: true, jingShown: 1 });
     sfx('flip');
     await sleep(520);
     this.table.fxFlip(g.upperTile, false);
     this.setBanner(title, `上精：${kindName(uz)} 正 · ${kindName(uf)} 副，按起手牌结算一次`);
-    await sleep(800);
-    this.render(g, { hideJing: true, jingShown: 1 });
-    this.floatDeltas(up.delta);
-    up.raw.forEach((r, s) => {
-      if (r >= 5) this.callout(s, `冲关 ${r}→${up.value[s] / (up.bawang === s ? 2 : 1)}`, 'small gold');
+    await sleep(900);
+    // 四家把起手牌里的上精亮出来，标上分数，冲关、霸王精放特效，铜钱飞过去（镜头先退回来看全桌）
+    const upSpot = g.players.map(p => this.jingTiles(p.hand, uz, uf));
+    const anyUp = upSpot.some(t => t.length);
+    if (anyUp) await this.table.camHome(800);
+    await this.ceremony.jing(up, '上精', [uz, uf], upSpot, on => this.setSpot(on ? upSpot : null, [uz, uf]), () => {
+      this.scoreHold = null;
+      this.rerender();
     });
-    if (up.bawang >= 0) this.callout(up.bawang, '霸王精 ×2', 'small gold');
-    if (up.delta.every(x => x === 0)) this.setBanner(title, `上精：${kindName(uz)} 正 · ${kindName(uf)} 副，没人有分`);
-    await sleep(1500);
+    this.scoreHold = null;
+    this.rerender();
+    if (anyUp) await this.table.lookAtJing(800);
 
     const [jz, jf] = g.jing;
     this.render(g, { hideJing: true, jingShown: 2 });
@@ -363,6 +508,54 @@ export class View {
     this.table.sparkleJing(g, this.human);
     await sleep(1200);
     this.setBanner(null);
+  }
+
+  /** 一手牌里的正、副精，正精排前面 */
+  private jingTiles(ids: TileId[], z: Kind, f: Kind): TileId[] {
+    return ids.filter(t => kindOf(t) === z || kindOf(t) === f)
+      .sort((a, b) => (kindOf(a) === z ? 0 : 1) - (kindOf(b) === z ? 0 : 1) || a - b);
+  }
+
+  private setSpot(tiles: TileId[][] | null, jing: [Kind, Kind]) {
+    this.spot = tiles ? { tiles, jing } : undefined;
+    this.rerender();
+  }
+
+  // ---------------- 一局打完的结算演出 ----------------
+
+  /**
+   * 胡牌（大字、印章、算分、铜钱）→ 下精（亮精、冲关、霸王精）→ 杠分。名牌上的分跟着一笔笔到账。
+   * autoClose > 0 是观战模式：胡牌画面演完自动关。
+   */
+  async settle(g: Game, r: HandResult, autoClose = 0) {
+    this.scoreHold = addArr(addArr(r.lower.delta, r.gang), r.huDelta);
+    this.rerender();
+    if (r.hu) {
+      await this.ceremony.win(g, r.hu, huStyle(r.hu, g.config.cap), autoClose);
+      await this.ceremony.payHu(r.hu);
+      this.scoreHold = addArr(r.lower.delta, r.gang);
+      this.rerender();
+      this.floatDeltas(r.huDelta);
+      await sleep(700);
+    }
+    const [jz, jf] = g.jing;
+    const lowSpot = g.players.map(p => this.jingTiles([...p.hand, ...p.river, ...p.melds.flatMap(m => m.tiles)], jz, jf));
+    if (lowSpot.some(t => t.length)) await this.table.camHome(700);
+    await this.ceremony.jing(r.lower, '下精', [jz, jf], lowSpot, on => this.setSpot(on ? lowSpot : null, [jz, jf]), () => {
+      this.scoreHold = r.gang;
+      this.rerender();
+    });
+    if (r.gang.some(x => x !== 0)) {
+      this.setBanner('杠分', '明杠、暗杠、补杠、杠精');
+      await this.ceremony.gang(r.gang);
+      this.scoreHold = null;
+      this.rerender();
+      this.floatDeltas(r.gang);
+      await sleep(900);
+      this.setBanner(null);
+    }
+    this.scoreHold = null;
+    this.rerender();
   }
 
   // ---------------- 弹窗 ----------------

@@ -1,10 +1,11 @@
 import './style.css';
 import { aiClaim, aiTurn } from './ai/ai';
 import { MODE_NAME, Mode } from './engine/config';
-import { Action, ClaimOptions, Game, GameEvent } from './engine/game';
-import { kindName, kindOf } from './engine/tiles';
+import { Action, ClaimOptions, Game, GameEvent, Ting } from './engine/game';
+import { Kind, kindName, kindOf, TileId } from './engine/tiles';
+import { huMoment, huStyle } from './ui/huStyle';
 import { isMuted, setMuted, sfx, unlockAudio } from './ui/sound';
-import { Btn, sleep, View } from './ui/view';
+import { Btn, huSub, sleep, View } from './ui/view';
 
 // 对局控制：电脑按顺序出牌，轮到你时等你点
 
@@ -42,8 +43,14 @@ function save() {
 const MELD_LABEL = { chi: '吃', peng: '碰', minggang: '杠', bugang: '杠', angang: '暗杠' } as const;
 
 async function show(events: GameEvent[]) {
-  for (const e of events) if (e.type === 'discard') view.lastDiscard = e.tile;
+  for (const e of events) {
+    if (e.type === 'discard') view.lastDiscard = e.tile;
+    // 一局打完：名牌上的分先停在上精结算以后，结算演出里再一笔笔到账
+    if (e.type === 'end') view.scoreHold = e.result.total.map((t, i) => t - e.result.upper.delta[i]);
+  }
   view.render(game);
+  // 听牌以后常驻的"听"：剩几张跟着别人打的牌更新
+  if (!AUTO) view.setTing(game.phase === 'end' ? null : game.tingFor(HUMAN));
   let wait = 0;
   for (const e of events) {
     switch (e.type) {
@@ -61,25 +68,35 @@ async function show(events: GameEvent[]) {
         if (e.seat === HUMAN) sfx('draw');
         break;
       case 'meld': {
-        const jingGang = e.meld.type === 'angang' && game.isWild(e.meld.tiles[0]);
-        const cls = e.meld.type === 'chi' ? 'chi' : e.meld.type === 'peng' ? 'peng' : 'gang';
-        view.callout(e.seat, jingGang ? '杠精' : MELD_LABEL[e.meld.type], cls);
-        view.fxMeld(e.meld);
-        sfx('call');
-        wait = Math.max(wait, 850);
+        const t = e.meld.type;
+        if (t === 'chi' || t === 'peng') {
+          // 吃碰只报个字，不放特效
+          view.callout(e.seat, MELD_LABEL[t], 'plain');
+          sfx('call');
+          wait = Math.max(wait, 600);
+        } else {
+          // 杠：明杠（含补杠）金色，暗杠紫色，杠精更亮
+          const jingGang = t === 'angang' && game.isWild(e.meld.tiles[0]);
+          const kind = jingGang ? 'jing' : t === 'angang' ? 'an' : 'ming';
+          view.callout(e.seat, jingGang ? '杠精' : MELD_LABEL[t], `gang ${kind}`);
+          view.fxGang(e.meld.tiles, kind);
+          wait = Math.max(wait, 1000);
+        }
         break;
       }
-      case 'hu':
-        view.callout(e.seat, e.zimo ? '自摸' : e.qiangGang ? '抢杠' : '胡', 'hu');
-        view.fxHu(e.tile);
-        sfx('hu');
+      case 'hu': {
+        // 胡牌演出按牌型难度和分数分档，不同名堂各有特效
+        const st = huStyle(game.result!.hu!, game.config.cap);
+        view.callout(e.seat, e.zimo ? '自摸' : e.qiangGang ? '抢杠' : '胡', `hu t${st.tier}`);
+        view.fxHu(e.tile, st, e.from);
         // 镜头推到胡牌那家时就摊牌，特写里能看到胡的那手牌
         setTimeout(() => {
           view.lastDiscard = null;
           view.render(game, { reveal: true });
         }, 450);
-        wait = Math.max(wait, 2400);
+        wait = Math.max(wait, huMoment(st));
         break;
+      }
       case 'end':
         if (!e.result.hu) {
           view.callout(null, '荒庄', 'small');
@@ -101,20 +118,44 @@ function humanTurn(): Promise<Action> {
   return new Promise(resolve => {
     const o = game.turnOptions();
     const p = game.players[HUMAN];
+    // 打掉哪张能听牌、听什么：同一种牌结果一样，按牌种记下来
+    const tings = new Map<Kind, Ting | null>();
+    const tingOf = (t: TileId) => {
+      const k = kindOf(t);
+      if (!tings.has(k)) tings.set(k, game.tingFor(HUMAN, t));
+      return tings.get(k)!;
+    };
     const done = (a: Action) => {
       view.onTileClick = null;
       view.selected = null;
       view.setActions([]);
       view.setHint('');
+      view.setTingMarks([]);
+      view.showTing(null);
       resolve(a);
     };
     const btns: Btn[] = [];
-    if (o.canZimo) btns.push({ label: '自摸', cls: 'hu', onClick: () => done({ type: 'zimo' }) });
     for (const k of o.angang) {
       btns.push({ label: game.isWildKind(k) ? '杠精' : '暗杠', cls: 'gang', tiles: [k], onClick: () => done({ type: 'angang', kind: k }) });
     }
     for (const k of o.bugang) btns.push({ label: '补杠', cls: 'gang', tiles: [k], onClick: () => done({ type: 'bugang', kind: k }) });
-    view.setActions(btns);
+    if (o.canZimo) {
+      // 能自摸也可以不胡：打一张出去接着等更大的
+      const zimo: Btn = { label: '自摸', cls: 'hu', sub: huSub(game.previewHu(HUMAN)), onClick: () => done({ type: 'zimo' }) };
+      const pass: Btn = {
+        label: '不胡',
+        cls: 'pass',
+        onClick: () => {
+          view.setActions(btns);
+          view.setHint('不胡：选一张牌打出去，接着等');
+        },
+      };
+      view.setActions([zimo, ...btns, pass]);
+    } else {
+      view.setActions(btns);
+    }
+    view.setTing(null);
+    view.setTingMarks(p.hand.filter(t => tingOf(t)));
     const bo = p.boZheng + p.boFu;
     view.setHint(o.canZimo ? '可以自摸了！' : bo || game.config.mode === 'fanjing' || game.config.noBoJing === 'any'
       ? '点一张牌选中，再点一次打出'
@@ -126,6 +167,7 @@ function humanTurn(): Promise<Action> {
       }
       view.selected = t;
       view.render(game);
+      view.showTing(tingOf(t), `打 ${kindName(kindOf(t))}`);
       if (game.isWild(t) && game.config.mode === 'bojing') {
         const z = kindOf(t) === game.jing[0];
         view.setHint(`再点一次打出 = 博精（${z ? '正精：胡牌分 ×4' : '副精：胡牌分 ×2'}）`);
@@ -147,7 +189,9 @@ function humanClaim(o: ClaimOptions): Promise<Action> {
     };
     const k = kindOf(o.tile);
     const btns: Btn[] = [];
-    if (o.canHu) btns.push({ label: o.rob ? '抢杠' : '胡', cls: 'hu', tiles: [k], onClick: () => done({ type: 'hu' }) });
+    if (o.canHu) {
+      btns.push({ label: o.rob ? '抢杠' : '胡', cls: 'hu', tiles: [k], sub: huSub(game.previewHu(HUMAN, o)), onClick: () => done({ type: 'hu' }) });
+    }
     if (o.canGang) btns.push({ label: '杠', cls: 'gang', tiles: [k], onClick: () => done({ type: 'minggang' }) });
     if (o.canPeng) btns.push({ label: '碰', cls: 'peng', tiles: [k], onClick: () => done({ type: 'peng' }) });
     for (const c of o.chi) {
@@ -156,7 +200,9 @@ function humanClaim(o: ClaimOptions): Promise<Action> {
     btns.push({ label: '过', cls: 'pass', onClick: () => done({ type: 'pass' }) });
     view.setActions(btns);
     const who = view.seatLabel(game, o.from);
-    view.setHint(o.rob ? `${who}补杠 ${kindName(k)}，可以抢杠胡` : `${who}打出 ${kindName(k)}`);
+    // 过了胡就是过胡：自己摸牌之前不能再胡别人打的牌
+    const pass = o.canHu ? ' · 过了就是过胡，摸牌前不能再胡别人打的' : '';
+    view.setHint((o.rob ? `${who}补杠 ${kindName(k)}，可以抢杠胡` : `${who}打出 ${kindName(k)}`) + pass);
   });
 }
 
@@ -186,8 +232,11 @@ async function handLoop() {
   for (;;) {
     view.lastDiscard = null;
     view.selected = null;
+    view.setTing(null);
     game.startHand();
-    view.render(game, { stage: 'wall', scoreAdjust: game.upperSettle!.delta, hideJing: true, jingShown: 0 });
+    // 上精分在开局演出里才到账
+    view.scoreHold = game.upperSettle!.delta;
+    view.render(game, { stage: 'wall', hideJing: true, jingShown: 0 });
     view.table.sweepIn();
     sfx('rise');
     await sleep(2200);
@@ -199,8 +248,7 @@ async function handLoop() {
     if (!AUTO) save();
     view.lastDiscard = null;
     view.render(game, { reveal: true });
-    view.floatDeltas(r.total.map((t, i) => t - r.upper.delta[i]));
-    await sleep(1800);
+    await view.settle(game, r, AUTO && !HOLD ? 2500 : 0);
     await view.showResult(game, r, AUTO && !HOLD ? 4000 : 0);
   }
 }
@@ -240,6 +288,6 @@ async function boot() {
   await handLoop();
 }
 
-if (import.meta.env.DEV) Object.assign(window, { __jm: { view, game: () => game } });
+if (import.meta.env.DEV) Object.assign(window, { __jm: { view, game: () => game, huStyle } });
 
 void boot();

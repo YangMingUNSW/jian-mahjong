@@ -211,12 +211,20 @@ html, body {
   mix-blend-mode: screen;
 }
 .callout.hu b { font-size: 168px; }
-.callout.chi { --ink: rgba(10,74,40,.9); --g1: #f1fff4; --g2: #b9f5c9; --g3: #5fcf86; --edge: rgba(6,40,18,.9); --glow: rgba(90,230,140,.75); }
-.callout.peng { --ink: rgba(14,40,104,.9); --g1: #f1f6ff; --g2: #bcd6ff; --g3: #6a9fec; --edge: rgba(6,22,60,.9); --glow: rgba(110,170,255,.75); }
-.callout.gang { --ink: rgba(66,18,110,.9); --g1: #fbf3ff; --g2: #e2c4ff; --g3: #a96be6; --edge: rgba(36,8,60,.9); --glow: rgba(190,120,255,.75); }
+.callout.gang { --ink: rgba(14,10,8,.9); }
+.callout.gang.an { --ink: rgba(52,22,104,.92); --g1: #fbf3ff; --g2: #e2c4ff; --g3: #a96be6; --edge: rgba(30,8,56,.9); --glow: rgba(170,120,255,.75); }
+.callout.gang.jing { --ink: rgba(150,14,10,.92); }
 .callout.bo { --ink: rgba(110,62,4,.88); }
 .callout.bo b { font-size: 84px; }
-.callout.small b { font-size: 48px; -webkit-text-stroke-width: 1px; }
+.callout.small b { font: 800 44px/1.1 system-ui, "PingFang SC", "Microsoft YaHei", sans-serif; letter-spacing: 2px; -webkit-text-stroke-width: 1px; }
+/* 吃碰：只有字，没有墨和光 */
+.callout.plain b {
+  font-size: 80px;
+  background: none;
+  color: #f7ead0;
+  -webkit-text-stroke: 1.2px rgba(30,14,4,.9);
+  filter: drop-shadow(0 3px 0 rgba(20,8,0,.85)) drop-shadow(0 0 8px rgba(0,0,0,.55));
+}
 
 .flash { position: absolute; inset: 0; background: radial-gradient(circle, rgba(255,236,190,.9), rgba(255,200,120,0) 70%); mix-blend-mode: screen; }
 
@@ -328,3 +336,278 @@ html, body {
 .next-dealer { margin-top: 6px; font-size: 13px; color: #9fc3b3; }
 .rules p { font-size: 14px; }
 
+/* ---------- 听牌提示 ---------- */
+
+.tingmarks { position: absolute; inset: 0; pointer-events: none; }
+.tingmark {
+  position: absolute;
+  width: 0;
+  height: 0;
+  border-left: 7px solid transparent;
+  border-right: 7px solid transparent;
+  border-top: 10px solid #ffd36b;
+  transform: translate(-50%, -160%);
+  filter: drop-shadow(0 0 4px rgba(255,200,80,.9));
+  animation: tingbob 1.1s ease-in-out infinite;
+}
+@keyframes tingbob { 50% { margin-top: -4px; } }
+
+.tingpanel {
+  position: absolute;
+  left: 640px;
+  top: 520px;
+  transform: translate(-50%, -100%);
+  display: none;
+  padding: 8px 12px 10px;
+  border-radius: 12px;
+  border: 1px solid rgba(255,214,120,.45);
+  background: rgba(10,16,14,.9);
+  box-shadow: 0 8px 24px rgba(0,0,0,.5);
+  color: #f3ead2;
+  font-size: 13px;
+  pointer-events: none;
+}
+.tingpanel.show { display: block; animation: pop .18s ease-out; }
+.tingpanel .th { color: #ffe08a; font-size: 14px; margin-bottom: 6px; white-space: nowrap; }
+.tingpanel .th b { color: #ffb84d; }
+.tingpanel .ws { display: flex; gap: 6px; align-items: stretch; }
+.tingpanel .w {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  min-width: 66px;
+  padding: 5px 4px 3px;
+  border-radius: 8px;
+  text-align: center;
+}
+.tingpanel .w.best { background: rgba(255,200,90,.14); box-shadow: inset 0 0 0 1px rgba(255,210,120,.6); }
+.tingpanel .w.none { opacity: .45; }
+.tingpanel .t { width: 34px; height: 46px; }
+.tingpanel .left { font-size: 12px; color: #cfd8d3; margin: 3px 0 1px; }
+.tingpanel .shape { font-weight: 700; }
+.tingpanel .tags { color: #ffcf6b; font-size: 12px; min-height: 15px; }
+.tingpanel .pts { font-size: 12px; color: #dfe7e3; line-height: 1.4; white-space: nowrap; }
+.tingpanel .pts b { color: #ffd772; }
+.tingpanel .no { color: #9fb3aa; }
+.tingpanel .more { align-self: center; color: #cfd8d3; padding: 0 6px; white-space: nowrap; }
+
+.tingchip {
+  position: absolute;
+  left: 18px;
+  top: 560px;
+  display: none;
+  align-items: baseline;
+  gap: 6px;
+  padding: 4px 14px;
+  border-radius: 12px;
+  border: 1px solid rgba(255,214,120,.7);
+  background: linear-gradient(180deg, rgba(60,44,12,.92), rgba(30,22,8,.92));
+  color: #ffd772;
+  font: 800 20px KaiTi, STKaiti, "Kaiti SC", serif;
+  cursor: pointer;
+  pointer-events: auto;
+  box-shadow: 0 0 14px rgba(255,190,80,.35);
+}
+.tingchip.show { display: inline-flex; animation: pop .2s ease-out; }
+.tingchip small { font: 600 12px system-ui, "Microsoft YaHei", sans-serif; color: #f0e2bd; }
+
+.btn .lb { display: inline-flex; flex-direction: column; align-items: center; line-height: 1.1; }
+.btn .lb small { font-size: 12px; font-weight: 600; opacity: .92; margin-top: 2px; white-space: nowrap; }
+
+/* ---------- 胡牌喊字分档 ---------- */
+
+.callout.hu.t3 b { font-size: 190px; }
+.callout.hu.t4 b { font-size: 214px; }
+.callout.hu.t3 .rays, .callout.hu.t4 .rays { width: 980px; height: 980px; }
+.callout.hu.t4 .rays {
+  background: repeating-conic-gradient(rgba(255,120,80,0) 0deg 4deg, rgba(255,200,120,.55) 6deg 8deg, rgba(255,90,60,0) 10deg 13deg);
+}
+
+/* ---------- 胡牌结算演出 ---------- */
+
+.winshow { position: absolute; inset: 0; z-index: 9; pointer-events: auto; cursor: pointer; opacity: 0; }
+.winshow .ws-dim {
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(ellipse 70% 60% at 50% 42%, rgba(26,14,6,.62), rgba(0,0,0,.86));
+  backdrop-filter: blur(2px);
+}
+.winshow.t4 .ws-dim { background: radial-gradient(ellipse 70% 60% at 50% 42%, rgba(80,14,6,.6), rgba(12,0,0,.88)); }
+.winshow .ws-sky { position: absolute; inset: 0; width: 1280px; height: 720px; pointer-events: none; }
+.winshow .ws-rays {
+  position: absolute;
+  left: 640px;
+  top: 190px;
+  width: 1500px;
+  height: 1500px;
+  margin: -750px 0 0 -750px;
+  border-radius: 50%;
+  background: repeating-conic-gradient(rgba(255,214,130,0) 0deg 6deg, rgba(255,214,130,.2) 8deg 10deg, rgba(255,214,130,0) 12deg 18deg);
+  -webkit-mask: radial-gradient(closest-side, #000 8%, rgba(0,0,0,.45) 38%, transparent 72%);
+  mask: radial-gradient(closest-side, #000 8%, rgba(0,0,0,.45) 38%, transparent 72%);
+  mix-blend-mode: screen;
+  opacity: 0;
+  animation: wsspin 34s linear infinite;
+}
+.winshow.t2 .ws-rays { opacity: .45; }
+.winshow.t3 .ws-rays { opacity: .8; animation-duration: 20s; }
+.winshow.t4 .ws-rays {
+  opacity: 1;
+  animation-duration: 11s;
+  background: repeating-conic-gradient(rgba(255,110,70,0) 0deg 5deg, rgba(255,190,110,.34) 7deg 9deg, rgba(255,90,60,0) 11deg 15deg);
+}
+@keyframes wsspin { to { transform: rotate(360deg); } }
+.winshow .ws-flash { position: absolute; inset: 0; background: radial-gradient(circle at 50% 30%, rgba(255,240,200,.95), rgba(255,190,90,0) 65%); mix-blend-mode: screen; pointer-events: none; }
+.winshow .ws-body { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; padding-top: 46px; }
+
+.ws-who { font-size: 24px; color: #f3e6c4; letter-spacing: 2px; text-shadow: 0 2px 6px rgba(0,0,0,.8); }
+.ws-who b { color: #ffd772; }
+
+.ws-title { position: relative; margin-top: 6px; height: 186px; display: flex; align-items: center; justify-content: center; }
+.ws-title .swipe {
+  position: absolute;
+  left: 50%;
+  top: 52%;
+  width: 150%;
+  height: 78%;
+  transform: translate(-50%, -50%) rotate(-4deg);
+  background: rgba(150,14,10,.9);
+  -webkit-mask: var(--brush) center / 100% 100% no-repeat;
+  mask: var(--brush) center / 100% 100% no-repeat;
+}
+.winshow.t1 .ws-title .swipe { background: rgba(110,50,8,.85); }
+.winshow.t4 .ws-title .swipe { background: rgba(170,10,8,.95); }
+.ws-title .word { position: relative; display: block; }
+.ws-title b {
+  display: block;
+  font-family: "JM Brush", KaiTi, STKaiti, "Kaiti SC", serif;
+  font-weight: 400;
+  line-height: 1.05;
+  padding: 0 .08em;
+  white-space: nowrap;
+  background: linear-gradient(100deg, #ffd873 0%, #fff8dc 18%, #ffd873 34%, #d9952c 48%, #fffbe8 54%, #d9952c 60%, #ffd873 78%, #fff8dc 100%);
+  background-size: 260% 100%;
+  background-position: 0% 0;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  -webkit-text-stroke: 2px rgba(60,14,0,.9);
+  filter: drop-shadow(0 0 18px rgba(255,160,60,.85)) drop-shadow(0 6px 0 rgba(40,8,0,.85));
+}
+.winshow.t4 .ws-title b { filter: drop-shadow(0 0 26px rgba(255,120,60,.95)) drop-shadow(0 0 60px rgba(255,200,90,.6)) drop-shadow(0 6px 0 rgba(40,8,0,.85)); }
+
+.ws-seals { position: absolute; left: 100%; bottom: -26px; margin-left: -34px; display: flex; gap: 12px; }
+.seal {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 70px;
+  height: 70px;
+  border-radius: 9px;
+  background: radial-gradient(circle at 32% 26%, #e8513f, #a3160e 72%);
+  color: #fff3e2;
+  font: 400 31px/1 "JM Brush", KaiTi, STKaiti, "Kaiti SC", serif;
+  writing-mode: vertical-rl;
+  letter-spacing: 2px;
+  box-shadow: inset 0 0 0 3px rgba(255,236,220,.85), inset 0 0 0 5px #b51d14, 0 5px 12px rgba(0,0,0,.55);
+  transform: rotate(-6deg);
+  text-shadow: 0 1px 0 rgba(90,0,0,.6);
+}
+.seal.small { width: 40px; height: 40px; font-size: 17px; border-radius: 6px; letter-spacing: 0; }
+.seal.big { width: 58px; height: 58px; font-size: 25px; background: radial-gradient(circle at 32% 26%, #ffb347, #c0360c 72%); }
+
+.ws-hand { display: flex; align-items: flex-end; gap: 2px; margin-top: 40px; }
+.ws-hand .t { width: 48px; height: 66px; }
+.ws-hand .gap { width: 18px; }
+.ws-hand .meld { margin-left: 6px; }
+.ws-hand .t.win { box-shadow: 0 0 0 3px #ffd36b, 0 0 22px 6px rgba(255,200,80,.85), 0 2px 0 #cbb98a; animation: wsglow 1.2s ease-in-out infinite alternate; }
+@keyframes wsglow { to { box-shadow: 0 0 0 3px #fff1b8, 0 0 34px 10px rgba(255,214,110,.95), 0 2px 0 #cbb98a; } }
+
+.ws-chips { display: flex; flex-wrap: wrap; justify-content: center; max-width: 1000px; margin-top: 22px; gap: 8px 10px; }
+.ws-chips span {
+  padding: 5px 15px 6px;
+  border-radius: 16px;
+  background: rgba(30,20,8,.78);
+  border: 1px solid rgba(255,210,120,.55);
+  color: #ffe9b8;
+  font-size: 18px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+.ws-chips span.first { background: linear-gradient(180deg, rgba(150,80,14,.92), rgba(84,38,6,.92)); color: #fff3cf; border-color: #ffd36b; }
+
+.ws-total { display: flex; align-items: center; gap: 18px; margin-top: 14px; height: 110px; }
+.ws-total .lbl { font-size: 24px; color: #f3e6c4; }
+.ws-total .num {
+  font: italic 900 92px/1 "Arial Black", "Segoe UI Black", system-ui, sans-serif;
+  letter-spacing: -1px;
+  padding: 0 .12em;
+  background: linear-gradient(180deg, #fff8dc 10%, #ffd873 45%, #d9952c 80%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  -webkit-text-stroke: 1.5px rgba(60,14,0,.9);
+  filter: drop-shadow(0 0 14px rgba(255,170,60,.8)) drop-shadow(0 4px 0 rgba(40,8,0,.85));
+  font-variant-numeric: tabular-nums;
+}
+.winshow.t4 .ws-total .num { font-size: 116px; }
+.ws-total .seal.cap { width: 64px; height: 64px; font-size: 27px; }
+
+.ws-pays { display: flex; gap: 26px; font-size: 18px; color: #d8cdb2; margin-top: 6px; }
+.ws-pays b { color: #ff9c8a; font-weight: 800; }
+.ws-tap { position: absolute; bottom: 22px; left: 0; right: 0; text-align: center; color: #cfc2a0; font-size: 15px; letter-spacing: 3px; animation: wstap 1.6s ease-in-out infinite; }
+@keyframes wstap { 50% { opacity: .35; } }
+
+/* ---------- 铜钱 ---------- */
+
+.coin {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 35% 30%, #fff3b0, #f1c24a 42%, #a86d0c 100%);
+  box-shadow: 0 0 10px rgba(255,200,80,.85), inset 0 0 0 2px rgba(120,70,0,.55);
+  pointer-events: none;
+  z-index: 11;
+}
+.coin::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 8px;
+  height: 8px;
+  margin: -4px 0 0 -4px;
+  background: rgba(70,40,0,.85);
+  box-shadow: 0 0 0 1.5px rgba(255,230,150,.6);
+}
+
+/* ---------- 亮精标签 ---------- */
+
+.jlabel {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 12px 4px 10px;
+  border-radius: 12px;
+  background: rgba(18,12,6,.84);
+  border: 1px solid rgba(255,214,120,.6);
+  box-shadow: 0 6px 16px rgba(0,0,0,.5);
+  color: #ffe9b8;
+  font-size: 15px;
+  font-weight: 700;
+  white-space: nowrap;
+  transform: translate(-50%, -100%);
+  pointer-events: none;
+}
+.jlabel .pts { font: 800 25px/1.1 system-ui, "PingFang SC", "Microsoft YaHei", sans-serif; color: #ffd772; text-shadow: 0 0 10px rgba(255,180,60,.7); }
+.jlabel.lv2 { border-color: #ffd36b; box-shadow: 0 0 18px rgba(255,200,80,.55), 0 6px 16px rgba(0,0,0,.5); }
+.jlabel.lv3 { border-color: #fff1b8; box-shadow: 0 0 28px rgba(255,214,110,.85), 0 6px 16px rgba(0,0,0,.5); }
+.jlabel.lv2 .pts, .jlabel.lv3 .pts { font-size: 32px; }
+.jlabel.bawang { border-color: #ff8a5a; box-shadow: 0 0 30px rgba(255,110,60,.8), 0 6px 16px rgba(0,0,0,.5); }
+.jlabel.bawang .pts { font-size: 36px; color: #ffcf7a; }
+.jlabel .bao { font-size: 13px; color: #ffb3a0; }
