@@ -201,7 +201,7 @@ export class Table3D {
     this.marker.visible = false;
     sc.add(this.marker);
 
-    this.post = new Post(r, sc, this.camera);
+    this.post = new Post(r, sc, this.camera, this.room.haze);
     this.post.setQuality(this.high);
     this.room.spot.castShadow = this.high;
 

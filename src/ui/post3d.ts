@@ -8,10 +8,11 @@ import { ao } from 'three/addons/tsl/display/GTAONode.js';
 import { bloom } from 'three/addons/tsl/display/BloomNode.js';
 import { ssr } from 'three/addons/tsl/display/SSRNode.js';
 import { traa } from 'three/addons/tsl/display/TRAANode.js';
+import { gaussianBlur } from 'three/addons/tsl/display/GaussianBlurNode.js';
 
 // 后期（WebGPU 的节点后期）：
 // 高画质：先画一遍不透明物体的法线、深度、运动和反射强度 → 环境光遮蔽（只压暗环境光）→ 正式画一遍
-// → 屏幕空间反射 → 时间抗锯齿 → 辉光 → 色调映射 → 镜头效果。
+// → 屏幕空间反射 → 灯下的烟雾（体积光，四分之一分辨率画完再模糊）→ 时间抗锯齿 → 辉光 → 色调映射 → 镜头效果。
 // 省电：正式画一遍（4 倍多重采样）→ 辉光 → 色调映射 → 镜头效果。
 // 镜头效果：远处轻微虚化、暗角、胶片颗粒、色差，以及胡牌时的冲击波扭曲。
 //
@@ -22,10 +23,16 @@ import { traa } from 'three/addons/tsl/display/TRAANode.js';
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type N = any;
 
-/** 让材质在屏幕空间反射里按 strength 反光（0..1），roughness 越大反射越糊 */
-export function reflective(m: THREE.NodeMaterial, strength: number, rough: number) {
-  m.mrtNode = mrt({ ssr: vec2(strength, rough) });
+/**
+ * 让材质在屏幕空间反射里按 strength 反光（0..1），roughness 越大反射越糊。
+ * 普通材质也能用：渲染器把它换成节点材质时会带上这个设置。
+ */
+export function reflective(m: THREE.Material, strength: number, rough: number) {
+  (m as THREE.NodeMaterial).mrtNode = mrt({ ssr: vec2(strength, rough) });
 }
+
+/** 体积光的物体和灯放在这一层：正式画的时候看不见，只在烟雾那一遍里画 */
+export const HAZE_LAYER = 10;
 
 export class Post {
   private pipe: THREE.RenderPipeline;
@@ -46,7 +53,7 @@ export class Post {
   private caT0 = -1;
   private high = true;
 
-  constructor(renderer: THREE.WebGPURenderer, scene: THREE.Scene, camera: THREE.PerspectiveCamera) {
+  constructor(renderer: THREE.WebGPURenderer, scene: THREE.Scene, camera: THREE.PerspectiveCamera, haze?: THREE.VolumeNodeMaterial) {
     this.renderer = renderer;
     this.pipe = new THREE.RenderPipeline(renderer);
     this.pipe.outputColorTransform = false;
@@ -85,7 +92,19 @@ export class Post {
     refl.maxDistance.value = 6;
     refl.thickness.value = 0.08;
 
-    const lit = vec4(color.rgb.add(refl.rgb), color.a);
+    let light: N = color.rgb.add(refl.rgb);
+    if (haze) {
+      // 烟雾被桌面、牌挡住的部分不画
+      haze.depthNode = preDepth.sample(screenUV);
+      const layer = new THREE.Layers();
+      layer.set(HAZE_LAYER);
+      const fog = pass(scene, camera, { depthBuffer: false });
+      fog.setLayers(layer);
+      fog.setResolutionScale(0.25);
+      // 不放进预编译：预编译不按层过滤，会把整个场景按这一遍的设置编一遍（还会编错）；烟雾的材质在预热时画一帧就编好了
+      light = light.add(gaussianBlur(fog, 0.8).rgb);
+    }
+    const lit = vec4(light, color.a);
     const aa = traa(lit, preDepth, pre.getTextureNode('velocity'), camera);
     this.highNode = this.lens(aa.add(bloom(aa, 0.36, 0.55, 0.96)));
 

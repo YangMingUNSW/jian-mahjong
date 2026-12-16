@@ -8,6 +8,15 @@
 | 环境光和背景（`public/media/hdri/`） | [Wooden Lounge](https://polyhaven.com/a/wooden_lounge) | Greg Zaal | [CC0 1.0](https://polyhaven.com/license) | 无 |
 | 桌布（`public/media/textures/felt_*`） | [Scuba Suede](https://polyhaven.com/a/scuba_suede) | colormass、Rico Cilliers | [CC0 1.0](https://polyhaven.com/license) | 颜色染成墨绿 |
 | 桌框木纹（`public/media/textures/wood_*`） | [Lacquered Cherry Wood](https://polyhaven.com/a/lacquered_cherry_wood) | Jenelle van Heerden、Rico Cilliers | [CC0 1.0](https://polyhaven.com/license) | 无 |
+| 房间里的官帽椅（`public/media/models/chinese_armchair.glb`） | [Chinese Armchair](https://polyhaven.com/a/chinese_armchair) | Kirill Sannikov | [CC0 1.0](https://polyhaven.com/license) | 贴图转成 WebP、网格压缩 |
+| 房间里的博古柜（`public/media/models/chinese_cabinet.glb`） | [Chinese Cabinet](https://polyhaven.com/a/chinese_cabinet) | Kirill Sannikov | [CC0 1.0](https://polyhaven.com/license) | 贴图转成 WebP、网格压缩 |
+| 房间里的屏风（`public/media/models/chinese_screen_panels.glb`） | [Chinese Screen Panels](https://polyhaven.com/a/chinese_screen_panels) | Kirill Sannikov | [CC0 1.0](https://polyhaven.com/license) | 贴图转成 WebP、网格压缩 |
+| 房间里的条案（`public/media/models/chinese_console_table.glb`） | [Chinese Console Table](https://polyhaven.com/a/chinese_console_table) | Kirill Sannikov | [CC0 1.0](https://polyhaven.com/license) | 贴图转成 WebP、网格压缩 |
+| 房间里的茶具（`public/media/models/tea_set_01.glb`） | [Tea Set 01](https://polyhaven.com/a/tea_set_01) | James Ray Cock、Rico Cilliers、Jurita Burger | [CC0 1.0](https://polyhaven.com/license) | 贴图转成 WebP、网格压缩 |
+| 房间里的花瓶（`public/media/models/ceramic_vase_01.glb`） | [Ceramic Vase 01](https://polyhaven.com/a/ceramic_vase_01) | James Ray Cock | [CC0 1.0](https://polyhaven.com/license) | 贴图转成 WebP、网格压缩 |
+| 房间里的绿植（`public/media/models/potted_plant_02.glb`） | [Potted Plant 02](https://polyhaven.com/a/potted_plant_02) | Rico Cilliers | [CC0 1.0](https://polyhaven.com/license) | 贴图转成 WebP、网格压缩 |
+| 地板（`public/media/textures/floor_*`） | [Herringbone Parquet](https://polyhaven.com/a/herringbone_parquet) | Jenelle van Heerden、Sergej Majboroda | [CC0 1.0](https://polyhaven.com/license) | 转成 WebP，颜色压暗 |
+| 墙（`public/media/textures/wall_*`） | [Plastered Wall 04](https://polyhaven.com/a/plastered_wall_04) | Rob Tuytel | [CC0 1.0](https://polyhaven.com/license) | 转成 WebP，染成暖色 |
 | 喊字（吃、碰、杠、胡）的毛笔字（`public/media/fonts/`） | [Ma Shan Zheng（马善政毛笔楷书）](https://github.com/googlefonts/mashanzheng) | The Ma Shan Zheng Project Authors | [SIL Open Font License 1.1](public/media/fonts/OFL-MaShanZheng.txt) | 只截取了用到的字 |
 
 用到的开源库（都是 MIT 许可）：[three.js](https://github.com/mrdoob/three.js)（3D 渲染）、[three.quarks](https://github.com/Alchemist0823/three.quarks)（粒子特效）、[cannon-es](https://github.com/pmndrs/cannon-es)（骰子物理）。

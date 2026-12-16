@@ -23,10 +23,10 @@ docs/          规则和算分，以这里为准
 src/engine/    规则引擎：纯逻辑，不碰 DOM
 src/ai/        电脑对手
 src/ui/        网页界面（view.ts）、牌面 SVG、音效
-               3D：table3d.ts 牌桌和牌的动画；scene3d.ts 房间、灯光、牌桌、中控台；tiles3d.ts 牌的模型和材质
+               3D：table3d.ts 牌桌和牌的动画；scene3d.ts 灯光、灯下的烟、牌桌、中控台；room3d.ts 房间和家具；tiles3d.ts 牌的模型和材质
                textures3d.ts 代码画的贴图；dice3d.ts 物理骰子；post3d.ts 后期；vfx3d.ts 粒子和光效
                tiles/ 牌面 SVG（外部素材）
-public/media/  环境光 HDR、桌布和木纹贴图、字体（外部素材，来源见 CREDITS.md）
+public/media/  环境光 HDR、贴图、家具模型、字体（外部素材，来源见 CREDITS.md）
 desktop/       桌面版：Electron 外壳（main.cjs），把打包好的 dist/ 装进去；依赖单独装在这里
 tests/         测试
 ```
