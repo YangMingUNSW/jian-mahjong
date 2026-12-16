@@ -5,7 +5,10 @@
 ## 技术栈
 
 - Vite + TypeScript，Vitest 测试。
-- 牌桌用 Three.js 画成 3D：HDR 环境光加台灯和阴影、PBR 材质（绒布、清漆木框、黄铜、带清漆的牌）、后期（环境光遮蔽、辉光、景深、调色）。
+- 牌桌用 Three.js 的 WebGPU 渲染器画成 3D（不支持 WebGPU 的浏览器自动退回 WebGL 2），材质和后期用节点（TSL）写：
+  - HDR 环境光、吊灯和阴影；PBR 材质（绒布、清漆木框、黄铜）；牌是整块圆角模型，每张有自己的色差和磨损；
+  - 牌桌摆在一间中式房间里（Poly Haven 的家具模型），吊灯光里有一层淡淡的烟（体积光）；
+  - 后期：环境光遮蔽、屏幕空间反射、时间抗锯齿、辉光、调色和镜头效果。
 - 特效用 three.quarks 粒子（火花、余烬、灰尘、星光、浮尘），加上桌面冲击波、光柱和会照亮周围的点光源。
 - 骰子用 cannon-es 做物理模拟：先在后台算完整个过程，再把朝上的面换成引擎摇出的点数播放。
 - 名牌、按钮、弹窗是盖在上面的网页元素，动画用 Web Animations API；吃碰杠胡的喊字用毛笔字体。
@@ -23,10 +26,10 @@ docs/          规则和算分，以这里为准
 src/engine/    规则引擎：纯逻辑，不碰 DOM
 src/ai/        电脑对手
 src/ui/        网页界面（view.ts）、牌面 SVG、音效
-               3D：table3d.ts 牌桌和牌的动画；scene3d.ts 房间、灯光、牌桌、中控台；tiles3d.ts 牌的模型和材质
+               3D：table3d.ts 牌桌和牌的动画；scene3d.ts 灯光、灯下的烟、牌桌、中控台；room3d.ts 房间和家具；tiles3d.ts 牌的模型和材质
                textures3d.ts 代码画的贴图；dice3d.ts 物理骰子；post3d.ts 后期；vfx3d.ts 粒子和光效
                tiles/ 牌面 SVG（外部素材）
-public/media/  环境光 HDR、桌布和木纹贴图、字体（外部素材，来源见 CREDITS.md）
+public/media/  环境光 HDR、贴图、家具模型、字体（外部素材，来源见 CREDITS.md）
 desktop/       桌面版：Electron 外壳（main.cjs），把打包好的 dist/ 装进去；依赖单独装在这里
 tests/         测试
 ```

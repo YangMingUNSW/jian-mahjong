@@ -1,12 +1,17 @@
-import * as THREE from 'three';
+import * as THREE from 'three/webgpu';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { HDRLoader } from 'three/addons/loaders/HDRLoader.js';
+import { bayer16 } from 'three/addons/tsl/math/Bayer.js';
+import { Fn, mx_fractal_noise_float, screenCoordinate, smoothstep, time, uniform, vec3 } from 'three/tsl';
+import { HAZE_LAYER } from './post3d';
+import { Decor, FLOOR } from './room3d';
 import { canvas, colorTex } from './textures3d';
 
 // 房间和牌桌。
 // - 环境光、反射和背景用 Poly Haven 的 HDRI：亮面的牌、漆面木框、铜条都能映出真实的房间。
-// - 一盏暖色吊灯从正上方照着牌桌，投出柔和的阴影。
+// - 一盏暖色吊灯从正上方照着牌桌，投出柔和的阴影；灯光里飘着一层淡淡的烟（体积光，只在高画质下画）。
 // - 桌布是染成墨绿的麂皮绒，木框是上了漆的樱桃木、四角斜接，贴图都来自 Poly Haven。
+// - 桌面下面是装机芯的桌身和四条腿；房间里的地板、墙和家具在 room3d.ts。
 // 素材来源和许可见 CREDITS.md。
 
 const MEDIA = `${import.meta.env.BASE_URL}media/`;
@@ -103,6 +108,10 @@ function loadTex(name: string, color: boolean, repeat: number, aniso: number) {
 
 export class Room {
   readonly spot: THREE.SpotLight;
+  /** 灯下的烟雾（体积光的材质，深度由后期接上） */
+  readonly haze: THREE.VolumeNodeMaterial;
+  /** 烟有多浓 */
+  readonly hazeAmount = uniform(0.12);
   /** 骰子要碰的东西（中控台、桌边） */
   readonly colliders: Box[] = [];
   /** 环境贴图和材质贴图都加载好 */
@@ -123,6 +132,7 @@ export class Room {
       t.mapping = THREE.EquirectangularReflectionMapping;
       scene.environment = t;
       scene.background = t;
+      return t;
     });
 
     const spot = new THREE.SpotLight('#fff0dc', 2300, 0, 0.62, 0.82, 2);
@@ -131,14 +141,36 @@ export class Room {
     spot.castShadow = true;
     spot.shadow.mapSize.set(4096, 4096);
     spot.shadow.camera.near = 18;
-    spot.shadow.camera.far = 50;
+    spot.shadow.camera.far = 33 - FLOOR + 12;
     spot.shadow.bias = -0.00015;
     spot.shadow.normalBias = 0.025;
     spot.shadow.radius = 5;
+    spot.layers.enable(HAZE_LAYER);
     scene.add(spot, spot.target);
     this.spot = spot;
 
-    this.ready = Promise.all([env, this.buildTable(aniso)]).then(() => undefined);
+    // 烟雾：一个盒子罩住灯和牌桌之间的空间，光线一步步穿过去，按烟的浓淡和灯光（带阴影）累积
+    const haze = new THREE.VolumeNodeMaterial();
+    haze.steps = 14;
+    haze.offsetNode = bayer16(screenCoordinate);
+    const amount = this.hazeAmount;
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any -- TSL 节点的类型声明太细
+    haze.scatteringNode = Fn(({ positionRay }: any) => {
+      // 慢慢飘动的烟，一缕一缕的
+      const p = positionRay.mul(0.05).add(vec3(time.mul(0.035), time.mul(0.012), time.mul(-0.02)));
+      const n = mx_fractal_noise_float(p, 3, 2.2, 0.5);
+      return amount.mul(smoothstep(-0.35, 0.55, n).mul(1.4).add(0.12));
+    }) as unknown as typeof haze.scatteringNode;
+    const box = new THREE.Mesh(new THREE.BoxGeometry(44, 34, 44), haze);
+    box.position.set(0, 17.2, 2);
+    box.receiveShadow = true;
+    box.layers.set(HAZE_LAYER);
+    scene.add(box);
+    this.haze = haze;
+
+    const decor = new Decor(aniso, env, scene.environmentRotation);
+    scene.add(decor.root);
+    this.ready = Promise.all([env, this.buildTable(aniso), decor.ready]).then(() => undefined);
     this.buildConsole(aniso);
   }
 
@@ -182,13 +214,21 @@ export class Room {
         half: i % 2 ? new THREE.Vector3(RAIL_W / 2 + 0.5, 3, len / 2) : new THREE.Vector3(len / 2, 3, RAIL_W / 2 + 0.5),
       });
     }
-    // 桌裙
-    const apron = new THREE.Mesh(
-      new THREE.BoxGeometry(len - 0.6, 2.4, len - 0.6),
-      new THREE.MeshStandardMaterial({ color: '#2a150c', roughness: 0.45 }),
-    );
-    apron.position.y = -RAIL_DOWN - 1.2 + 0.05;
-    sc.add(apron);
+    // 桌身（装机芯的木箱）和四条腿
+    const dark = new THREE.MeshPhysicalMaterial({ color: '#2a150c', roughness: 0.45, clearcoat: 0.5, clearcoatRoughness: 0.3 });
+    const BODY_H = 7;
+    const body = new THREE.Mesh(new RoundedBoxGeometry(len - 0.6, BODY_H, len - 0.6, 2, 0.3), dark);
+    body.position.y = -RAIL_DOWN - BODY_H / 2 + 0.05;
+    const legH = -RAIL_DOWN - BODY_H - FLOOR + 0.2;
+    const legGeo = new RoundedBoxGeometry(2.6, legH, 2.6, 2, 0.3);
+    for (const [sx, sz] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) {
+      const leg = new THREE.Mesh(legGeo, dark);
+      leg.position.set(sx * (len / 2 - 2.2), FLOOR + legH / 2, sz * (len / 2 - 2.2));
+      leg.castShadow = leg.receiveShadow = true;
+      sc.add(leg);
+    }
+    body.castShadow = body.receiveShadow = true;
+    sc.add(body);
 
     const [fc, fn, fr, wc, wn, wr] = await Promise.all([
       loadTex('felt_color_1k.jpg', true, 4, aniso),

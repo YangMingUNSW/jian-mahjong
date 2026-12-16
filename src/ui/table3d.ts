@@ -1,4 +1,4 @@
-import * as THREE from 'three';
+import * as THREE from 'three/webgpu';
 import type { Game, Seat } from '../engine/game';
 import { kindOf, TileId } from '../engine/tiles';
 import { Dice } from './dice3d';
@@ -6,7 +6,7 @@ import { Post } from './post3d';
 import { Box, CONSOLE_H, Room } from './scene3d';
 import { sfx } from './sound';
 import { Vfx } from './vfx3d';
-import { TD, TH, TileKit, TW } from './tiles3d';
+import { Glow, TD, TH, TileKit, TileParts, TW } from './tiles3d';
 
 // 3D 牌桌。136 张牌各是一个常驻的 3D 物体；每次 sync 按对局状态算出每张牌该在哪
 // （牌墙、手牌、副露、牌河、翻开的精），位置变了就沿弧线补间飞过去。
@@ -58,11 +58,8 @@ interface Target extends Pose {
 /** 推倒：绕倒下那一侧的底边转；布局给的终点和纯转出来的位置差一点，边倒边挪过去 */
 interface Fall { pivot: THREE.Vector3; axis: THREE.Vector3; corr: THREE.Vector3 }
 interface Tween { from: Pose; to: Pose; t0: number; dur: number; arc: number; wait: boolean; land: boolean; fall: Fall | null; hit: boolean }
-interface Tile {
+interface Tile extends TileParts {
   id: TileId;
-  root: THREE.Group;
-  body: THREE.Mesh;
-  badge: THREE.Mesh;
   cur: Pose;
   tgt: Pose | null;
   tw: Tween | null;
@@ -126,7 +123,7 @@ function samePose(a: Pose, b: Pose) {
 const dealDelay = (slot: number) => 0.15 + (slot < 48 ? Math.floor(slot / 4) : 12 + (slot - 48)) * 0.17;
 
 export class Table3D {
-  readonly renderer: THREE.WebGLRenderer;
+  readonly renderer: THREE.WebGPURenderer;
   readonly ready: Promise<void>;
   onPick: ((t: TileId) => void) | null = null;
   high: boolean;
@@ -164,16 +161,15 @@ export class Table3D {
 
   constructor(host: HTMLElement) {
     this.high = localStorage.getItem(QUALITY_KEY) !== 'low';
-    const r = new THREE.WebGLRenderer({ antialias: false, powerPreference: 'high-performance' });
-    // 正式版不做着色器报错检查：检查会让浏览器同步等编译，开局卡一下
-    r.debug.checkShaderErrors = import.meta.env.DEV;
+    // WebGPU 渲染器；浏览器不支持 WebGPU 时它自己退回 WebGL 2
+    const r = new THREE.WebGPURenderer({ antialias: false, powerPreference: 'high-performance' });
     r.toneMapping = THREE.ACESFilmicToneMapping;
     r.toneMappingExposure = 1;
     r.shadowMap.enabled = true;
     r.shadowMap.type = THREE.PCFShadowMap;
     host.appendChild(r.domElement);
     this.renderer = r;
-    const aniso = r.capabilities.getMaxAnisotropy();
+    const aniso = 16;
 
     const sc = this.scene;
     this.room = new Room(sc, aniso);
@@ -182,15 +178,15 @@ export class Table3D {
     sc.add(this.fx.root, this.dice.root);
     this.dice.onHit = () => sfx('clack');
 
-    this.kit = new TileKit(aniso);
+    this.kit = new TileKit();
     for (let id = 0; id < 136; id++) {
-      const { root, body, badge } = this.kit.make(kindOf(id));
-      body.userData.id = id;
-      root.visible = false;
-      sc.add(root);
-      this.tiles.push({ id, root, body, badge, cur: pose(SPAWN.p, SPAWN.q, 1), tgt: null, tw: null, wall: false });
+      const parts = this.kit.make(kindOf(id));
+      parts.body.userData.id = parts.face.userData.id = id;
+      parts.root.visible = false;
+      sc.add(parts.root);
+      this.tiles.push({ id, ...parts, cur: pose(SPAWN.p, SPAWN.q, 1), tgt: null, tw: null, wall: false });
     }
-    this.ready = Promise.all([this.kit.ready, this.room.ready])
+    this.ready = r.init().then(() => Promise.all([this.kit.ready, this.room.ready]))
       .catch(err => console.error('素材加载失败，先用没有贴图的样子画', err))
       .then(() => this.warmup()).then(() => {
       this.loaded = true;
@@ -205,7 +201,7 @@ export class Table3D {
     this.marker.visible = false;
     sc.add(this.marker);
 
-    this.post = new Post(r, sc, this.camera, this.fx.root);
+    this.post = new Post(r, sc, this.camera, this.room.haze);
     this.post.setQuality(this.high);
     this.room.spot.castShadow = this.high;
 
@@ -236,11 +232,10 @@ export class Table3D {
    */
   private async warmup() {
     const extra = new THREE.Group();
-    const mats = [this.kit.matBody, this.kit.matJing, this.kit.matSel];
     this.tiles.forEach((t, i) => {
       t.root.visible = true;
       t.root.position.set((i % 17) - 8, 0.5, Math.floor(i / 17) - 4);
-      t.body.material = mats[i % 3];
+      this.kit.setGlow(t, (i % 3) as Glow);
       t.badge.visible = i % 3 === 1;
     });
     extra.add(this.dice.sample());
@@ -248,8 +243,8 @@ export class Table3D {
     this.marker.visible = true;
     this.scene.add(extra);
     try {
-      await this.renderer.compileAsync(this.scene, this.camera);
-      this.post.render(0, performance.now());
+      await this.post.compile();
+      this.post.render(performance.now());
     } catch {
       // 编译失败也照样能画，只是第一次会卡
     }
@@ -258,7 +253,7 @@ export class Table3D {
     this.marker.visible = false;
     for (const t of this.tiles) {
       t.root.visible = false;
-      t.body.material = this.kit.matBody;
+      this.kit.setGlow(t, Glow.None);
       t.badge.visible = false;
     }
     this.wake(300);
@@ -502,7 +497,7 @@ export class Table3D {
       if (to.pick) this.pickIds.add(t.id);
       const wild = !o.hideJing && !to.hidden && !to.display && g.isWild(t.id);
       const sel = to.pick && t.id === o.selected;
-      t.body.material = wild ? this.kit.matJing : sel ? this.kit.matSel : this.kit.matBody;
+      this.kit.setGlow(t, wild ? Glow.Jing : sel ? Glow.Sel : Glow.None);
       t.badge.visible = wild;
       if (wild) t.badge.material = this.kit.badges[kindOf(t.id) === g.jing[0] ? 0 : 1];
       if (!t.tgt) {
@@ -568,7 +563,6 @@ export class Table3D {
     requestAnimationFrame(this.loop);
     const dt = Math.min(0.05, Math.max(0, (now - this.last) / 1000));
     this.last = now;
-    this.kit.time.value = now / 1000;
     let busy = this.stepTiles(now);
     busy = this.stepAnims(now) || busy;
     busy = this.fx.update(dt, now) || busy;
@@ -578,7 +572,7 @@ export class Table3D {
     if (this.marker.visible) this.marker.position.y = this.markerY + Math.sin(now / 260) * 0.12;
     // 高画质一直画（精牌的金边在呼吸、颗粒在动）；省电模式只在有东西动的时候画
     // 贴图没加载完之前不画，免得先按没有贴图的材质编译一遍着色器
-    if (this.loaded && (this.high || busy || now < this.awake)) this.post.render(dt, now);
+    if (this.loaded && (this.high || busy || now < this.awake)) this.post.render(now);
   };
 
   wake(ms = 100) {
@@ -756,8 +750,8 @@ export class Table3D {
     const w = innerWidth;
     const h = innerHeight;
     const dpr = devicePixelRatio || 1;
-    // 高画质按大约 4K 的像素量渲染（屏幕小就超采样），再多显卡吃不消
-    const pr = this.high ? Math.min(2, Math.max(dpr, Math.sqrt(8.3e6 / (w * h)))) : Math.min(dpr, 1.25);
+    // 高画质至少按 2560×1440 的像素量渲染（屏幕小就超采样），抗锯齿交给时间抗锯齿
+    const pr = this.high ? Math.min(2, Math.max(dpr, Math.sqrt(3.7e6 / (w * h)))) : Math.min(dpr, 1.25);
     this.renderer.setPixelRatio(pr);
     this.renderer.setSize(w, h);
     this.post.setSize(w, h, pr);
@@ -796,7 +790,8 @@ export class Table3D {
     const r = this.renderer.domElement.getBoundingClientRect();
     const v = new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
     this.ray.setFromCamera(v, this.camera);
-    const objs = this.tiles.filter(t => this.pickIds.has(t.id)).map(t => t.body);
+    // 牌身正面是空的（牌面单独一个网格），两个都要测
+    const objs = this.tiles.filter(t => this.pickIds.has(t.id)).flatMap(t => [t.body, t.face]);
     const hit = this.ray.intersectObjects(objs, false)[0];
     return hit ? (hit.object.userData.id as TileId) : null;
   }
@@ -901,18 +896,19 @@ export class Table3D {
     ids.forEach((id, i) => {
       const t = this.tiles[id];
       setTimeout(() => {
-        if (t.body.material !== this.kit.matBody) return;
-        t.body.material = this.kit.matSel;
+        if (t.glow !== Glow.None) return;
+        this.kit.setGlow(t, Glow.Sel);
         setTimeout(() => {
-          if (t.body.material === this.kit.matSel) t.body.material = this.kit.matBody;
+          if (t.glow === Glow.Sel) this.kit.setGlow(t, Glow.None);
         }, 700);
       }, 400 + i * 70);
     });
   }
 
+  /** 屏幕上的位置（0..1，左上为原点） */
   private screenUv(at: THREE.Vector3) {
     const v = at.clone().project(this.camera);
-    return [(v.x + 1) / 2, (v.y + 1) / 2] as const;
+    return [(v.x + 1) / 2, (1 - v.y) / 2] as const;
   }
 
   fxFlip(tile: TileId, big: boolean) {
