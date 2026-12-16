@@ -204,3 +204,79 @@ describe('电脑对打', () => {
     console.log(`300 局：胡 ${hu}，荒庄 ${draws}`);
   }, 60_000); // 慢机器上要跑好几秒，默认 5 秒不够
 });
+
+describe('听牌提示', () => {
+  it('打掉 3筒 听 2万、5万、8万，摸到精也胡；剩几张只算看得见的牌', () => {
+    const g = setup([
+      '2s34m67m11p567z3p', // 东（庄）：2s 是正精；另外吃了 5-6-7 筒
+      '19m19s9p1234z888s',
+      '258m258p9m9p67z',
+      '147m147s4z99s',
+    ], ['2s', '3s'], 'fanjing');
+    g.upperTile = g.lowerTile = -1;
+    const p = g.players[0];
+    const meld = [K('5p'), K('6p'), K('7p')].map(k => k * 4 + 3);
+    p.melds = [{ type: 'chi', tiles: meld, from: 3, claimed: meld[1] }];
+    // 南打过一张 5万
+    g.players[1].river = [K('5m') * 4 + 3];
+    const three = p.hand.find(t => t >> 2 === K('3p'))!;
+    const ting = g.tingFor(0, three)!;
+    const kinds = ting.waits.map(w => w.kind);
+    expect(kinds).toEqual([K('2m'), K('5m'), K('8m'), K('2s'), K('3s')]);
+    expect(ting.jingDiao).toBe(false);
+    const w5 = ting.waits.find(w => w.kind === K('5m'))!;
+    expect(w5.left).toBe(3);
+    expect(w5.zimo).toMatchObject({ shape: 'pinghu', deguo: false, jingDiao: false });
+    // 庄家自摸平胡：每家 1 × 2 × 2 = 4
+    expect(w5.zimo!.pay).toEqual([0, 4, 4, 4]);
+    // 闲家放炮：放炮的 1 × 2 × 2 = 4，另两家 1 × 2 = 2
+    expect(w5.dianpao!.pay).toEqual([0, 4, 2, 2]);
+    // 手里那张 2条 也算看得见
+    expect(ting.waits.find(w => w.kind === K('2s'))!.left).toBe(3);
+    // 打别的牌就没听牌
+    expect(g.tingFor(0, p.hand.find(t => t >> 2 === K('3m'))!)).toBeNull();
+  });
+
+  it('精钓：摸到什么都胡，只能自摸', () => {
+    const g = setup([
+      '5s123m456m789m123p4z', // 东：5s 是精，打掉 4z 就精钓
+      '19m19s9p1234z888s',
+      '258m258p9m9p67z',
+      '147m147s99s',
+    ], ['5s', '6s'], 'fanjing');
+    const ting = g.tingFor(0, g.players[0].hand[13])!;
+    expect(ting.jingDiao).toBe(true);
+    expect(ting.waits.length).toBe(34);
+    expect(ting.waits.every(w => w.dianpao === null && w.zimo?.jingDiao)).toBe(true);
+  });
+
+  it('博精玩法：打出精就算博了精，听牌按博过的倍数估', () => {
+    const g = setup([
+      '5s123m456m789m11p44z', // 东：打掉 5s（正精）博精，剩下听 4z、1p 的对倒
+      '19m19s9p1234z888s',
+      '258m258p9m9p67z',
+      '147m147s99s',
+    ], ['5s', '6s'], 'bojing');
+    const ting = g.tingFor(0, g.players[0].hand[0])!;
+    const w = ting.waits.find(x => x.kind === K('4z'))!;
+    // 庄家自摸平胡 1 × 2 × 2 × 德国 2 × 博正精 4 = 32，+5
+    expect(w.zimo!.pay).toEqual([0, 37, 37, 37]);
+    expect(w.dianpao).not.toBeNull();
+  });
+
+  it('按钮上显示的胡牌结果和真胡的一样', () => {
+    const g = setup([
+      '123m456m789m11p44z5z', // 东：摸到 5z 前听 4z、1p 的对倒
+      '19m19s9p1234z888s',
+      '258m258p9m9p67z',
+      '147m147s99s',
+    ], ['5s', '6s'], 'fanjing');
+    const p = g.players[0];
+    p.hand[13] = K('4z') * 4 + 3;
+    g.lastDrawn = p.hand[13];
+    const pre = g.previewHu(0)!;
+    g.act(0, { type: 'zimo' });
+    expect(g.result!.hu).toEqual(pre);
+  });
+});
+

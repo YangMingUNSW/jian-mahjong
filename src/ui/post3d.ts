@@ -33,6 +33,8 @@ export function reflective(m: THREE.Material, strength: number, rough: number) {
 
 /** 体积光的物体和灯放在这一层：正式画的时候看不见，只在烟雾那一遍里画 */
 export const HAZE_LAYER = 10;
+/** 平时的辉光强度 */
+const BLOOM = 0.36;
 
 export class Post {
   private pipe: THREE.RenderPipeline;
@@ -46,6 +48,11 @@ export class Post {
   private uWave = uniform(new THREE.Vector3(0.5, 0.5, -1));
   private uCA = uniform(0);
   private uVignette = uniform(0.42);
+  private uBloom = uniform(BLOOM);
+  private pumpT0 = -1;
+  private pumpDur = 1;
+  private pumpAmt = 0;
+  private pumpVig = 0;
   private uGrain = uniform(0.03);
   private uRes = uniform(new THREE.Vector2(1, 1));
   private waveT0 = -1;
@@ -106,11 +113,11 @@ export class Post {
     }
     const lit = vec4(light, color.a);
     const aa = traa(lit, preDepth, pre.getTextureNode('velocity'), camera);
-    this.highNode = this.lens(aa.add(bloom(aa, 0.36, 0.55, 0.96)));
+    this.highNode = this.lens(aa.add(bloom(aa, this.uBloom, 0.55, 0.96)));
 
     const plain = pass(scene, camera, { samples: 4 });
     plain.setMRT(mrt({ output }));
-    this.lowNode = this.lens(plain.add(bloom(plain, 0.36, 0.55, 0.96)));
+    this.lowNode = this.lens(plain.add(bloom(plain, this.uBloom, 0.55, 0.96)));
     this.pipe.outputNode = this.highNode;
     this.passes = { high: [pre, main], low: [plain] };
   }
@@ -194,9 +201,17 @@ export class Post {
     this.caT0 = performance.now();
   }
 
+  /** 辉光加强、四角压暗一会儿（大胡的时候），dur 毫秒后慢慢退回去 */
+  pump(bloomAdd: number, vignetteAdd: number, dur: number) {
+    this.pumpT0 = performance.now();
+    this.pumpDur = dur;
+    this.pumpAmt = bloomAdd;
+    this.pumpVig = vignetteAdd;
+  }
+
   /** 有没有正在播的后期动画 */
   get busy() {
-    return this.waveT0 >= 0 || this.caT0 >= 0;
+    return this.waveT0 >= 0 || this.caT0 >= 0 || this.pumpT0 >= 0;
   }
 
   render(now: number) {
@@ -213,6 +228,20 @@ export class Post {
       else ca = 0.012 * (1 - k) ** 2;
     }
     this.uCA.value = ca;
+    let pb = 0;
+    let pv = 0;
+    if (this.pumpT0 >= 0) {
+      const k = (now - this.pumpT0) / this.pumpDur;
+      if (k >= 1) {
+        this.pumpT0 = -1;
+      } else {
+        const e = Math.min(1, k * 8) * (1 - Math.max(0, (k - 0.6) / 0.4));
+        pb = this.pumpAmt * e;
+        pv = this.pumpVig * e;
+      }
+    }
+    this.uBloom.value = BLOOM + pb;
+    this.uVignette.value = 0.42 + pv;
     this.pipe.render();
   }
 }

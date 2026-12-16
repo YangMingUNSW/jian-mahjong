@@ -17,7 +17,7 @@
 | 房间里的绿植（`public/media/models/potted_plant_02.glb`） | [Potted Plant 02](https://polyhaven.com/a/potted_plant_02) | Rico Cilliers | [CC0 1.0](https://polyhaven.com/license) | 贴图转成 WebP、网格压缩 |
 | 地板（`public/media/textures/floor_*`） | [Herringbone Parquet](https://polyhaven.com/a/herringbone_parquet) | Jenelle van Heerden、Sergej Majboroda | [CC0 1.0](https://polyhaven.com/license) | 转成 WebP，颜色压暗 |
 | 墙（`public/media/textures/wall_*`） | [Plastered Wall 04](https://polyhaven.com/a/plastered_wall_04) | Rob Tuytel | [CC0 1.0](https://polyhaven.com/license) | 转成 WebP，染成暖色 |
-| 喊字（吃、碰、杠、胡）的毛笔字（`public/media/fonts/`） | [Ma Shan Zheng（马善政毛笔楷书）](https://github.com/googlefonts/mashanzheng) | The Ma Shan Zheng Project Authors | [SIL Open Font License 1.1](public/media/fonts/OFL-MaShanZheng.txt) | 只截取了用到的字 |
+| 喊字、牌型大字、印章的毛笔字（`public/media/fonts/`） | [莫大毛筆字體（Bakudai）](https://github.com/max32002/bakudaifont)，基于书法家青柳衡山的[衡山毛筆フォント](https://opentype.jp/kouzanmouhitufont.htm) | Chun yu Yao（Max）、青柳衡山 | [SIL Open Font License 1.1](public/media/fonts/OFL-Bakudai.txt) | 只截取了粗体里用到的字；原字体保留了 Bakudai 这个名字，截取后的版本改名为 JM Brush |
 
 用到的开源库（都是 MIT 许可）：[three.js](https://github.com/mrdoob/three.js)（3D 渲染）、[three.quarks](https://github.com/Alchemist0823/three.quarks)（粒子特效）、[cannon-es](https://github.com/pmndrs/cannon-es)（骰子物理）。
 

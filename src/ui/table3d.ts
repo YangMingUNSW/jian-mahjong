@@ -1,10 +1,11 @@
 import * as THREE from 'three/webgpu';
 import type { Game, Seat } from '../engine/game';
-import { kindOf, TileId } from '../engine/tiles';
+import { Kind, kindOf, TileId } from '../engine/tiles';
+import { HuStyle, huMoment, Motif, Tier } from './huStyle';
 import { Dice } from './dice3d';
 import { Post } from './post3d';
 import { Box, CONSOLE_H, Room } from './scene3d';
-import { sfx } from './sound';
+import { sfx, snd } from './sound';
 import { Vfx } from './vfx3d';
 import { Glow, TD, TH, TileKit, TileParts, TW } from './tiles3d';
 
@@ -54,6 +55,8 @@ interface Target extends Pose {
   slot?: number;
   /** 胡牌摊牌：立着的牌往桌子中间推倒 */
   fall?: boolean;
+  /** 结算精分时亮出来的精：0 正精、1 副精，发光并标上正副 */
+  spot?: 0 | 1;
 }
 /** 推倒：绕倒下那一侧的底边转；布局给的终点和纯转出来的位置差一点，边倒边挪过去 */
 interface Fall { pivot: THREE.Vector3; axis: THREE.Vector3; corr: THREE.Vector3 }
@@ -90,7 +93,18 @@ export interface SyncOpts {
   lastDiscard?: TileId | null;
   /** wall：开局把 136 张牌码成牌墙（从桌面下升起来）；deal：从牌墙发到各家手里 */
   stage?: 'wall' | 'deal';
+  /** 结算精分：各家（按座位）要亮出来的精，悬在这家面前排成一排；jing 是算分用的正精、副精 */
+  spot?: { tiles: TileId[][]; jing: [Kind, Kind] };
 }
+
+/** 结算精分时，各方位（0 下 1 右 2 上 3 左）亮精那一排的中心 */
+const SPOT_AT = [
+  new THREE.Vector3(0, 3, 7),
+  new THREE.Vector3(9.6, 3, 0.8),
+  new THREE.Vector3(0, 3, -6.6),
+  new THREE.Vector3(-9.6, 3, 0.8),
+];
+const SPOT_S = 1.3;
 
 const ease = (k: number) => 1 - (1 - k) ** 3;
 const easeInOut = (k: number) => (k < 0.5 ? 4 * k ** 3 : 1 - (-2 * k + 2) ** 3 / 2);
@@ -175,6 +189,7 @@ export class Table3D {
     this.room = new Room(sc, aniso);
     this.lightBase = { spot: this.room.spot.intensity, env: sc.environmentIntensity };
     this.fx = new Vfx(sc);
+    this.fx.camera = this.camera;
     sc.add(this.fx.root, this.dice.root);
     this.dice.onHit = () => sfx('clack');
 
@@ -465,8 +480,40 @@ export class Table3D {
       jingTile(g.lowerTile, 0.82);
     }
 
+    if (o.spot) {
+      const { tiles, jing } = o.spot;
+      tiles.forEach((ids, seat) => {
+        const pos = (seat - human + 4) % 4;
+        ids.forEach((t, i) => {
+          const tg = this.spotPose(pos, i, ids.length);
+          tg.spot = kindOf(t) === jing[0] ? 0 : 1;
+          tg.delay = 0.05 + i * 0.06;
+          tg.dur = 620;
+          tg.arc = 2;
+          m.set(t, tg);
+        });
+      });
+    }
+
     this.wallTargets(g, human, m);
     return m;
+  }
+
+  /** 亮精那一排里第 i 张（共 n 张）：悬在这家面前，正对着镜头 */
+  private spotPose(pos: number, i: number, n: number): Target {
+    const p = SPOT_AT[pos].clone();
+    p.x += (i - (n - 1) / 2) * (TW + 0.1) * SPOT_S;
+    const q = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().lookAt(this.camBase, p, Y));
+    return { p, q, s: SPOT_S };
+  }
+
+  /** 亮精那一排上方在屏幕上的位置（CSS 像素），放分数标签用 */
+  spotLabelAt(pos: number) {
+    const p = SPOT_AT[pos].clone();
+    p.y += (TH / 2) * SPOT_S + 0.35;
+    const v = p.project(this.camera);
+    const r = this.renderer.domElement.getBoundingClientRect();
+    return { x: r.left + ((v.x + 1) / 2) * r.width, y: r.top + ((1 - v.y) / 2) * r.height };
   }
 
   sync(g: Game, o: SyncOpts) {
@@ -495,11 +542,11 @@ export class Table3D {
         continue;
       }
       if (to.pick) this.pickIds.add(t.id);
-      const wild = !o.hideJing && !to.hidden && !to.display && g.isWild(t.id);
+      const wild = to.spot !== undefined || (!o.hideJing && !to.hidden && !to.display && g.isWild(t.id));
       const sel = to.pick && t.id === o.selected;
       this.kit.setGlow(t, wild ? Glow.Jing : sel ? Glow.Sel : Glow.None);
       t.badge.visible = wild;
-      if (wild) t.badge.material = this.kit.badges[kindOf(t.id) === g.jing[0] ? 0 : 1];
+      if (wild) t.badge.material = this.kit.badges[to.spot ?? (kindOf(t.id) === g.jing[0] ? 0 : 1)];
       if (!t.tgt) {
         const sp = to.spawn ?? SPAWN;
         t.cur = pose(sp.p, sp.q, sp.s);
@@ -810,6 +857,16 @@ export class Table3D {
     return { x: r.left + ((v.x + 1) / 2) * r.width, y: r.top + ((1 - v.y) / 2) * r.height };
   }
 
+  /** 牌上沿正中在屏幕上的位置（CSS 像素），听牌标记用 */
+  tileTopScreen(id: TileId) {
+    const t = this.tiles[id];
+    const ps = t.tgt ?? t.cur;
+    const up = new THREE.Vector3(0, (TH / 2) * ps.s, 0).applyQuaternion(ps.q);
+    const v = ps.p.clone().add(up).project(this.camera);
+    const r = this.renderer.domElement.getBoundingClientRect();
+    return { x: r.left + ((v.x + 1) / 2) * r.width, y: r.top + ((1 - v.y) / 2) * r.height };
+  }
+
   tilePos(id: TileId) {
     const t = this.tiles[id];
     return (t.tgt ?? t.cur).p.clone();
@@ -842,11 +899,16 @@ export class Table3D {
     this.dice.hide();
   }
 
+  /** 镜头凑到翻精的那一墩 */
+  lookAtJing(dur = 900) {
+    const pl = this.plan!;
+    return this.camNear(this.tilePos(this.slotTile.get(pl.jingStack * 2)!), 0.42, dur);
+  }
+
   /** 从牌尾一墩一墩数到精那一墩，镜头跟过去 */
   async countStacks(): Promise<void> {
     const pl = this.plan!;
-    const jingAt = this.tilePos(this.slotTile.get(pl.jingStack * 2)!);
-    void this.camNear(jingAt, 0.42, 900);
+    void this.lookAtJing();
     await new Promise(r => setTimeout(r, 650));
     for (let i = 0; i < pl.n; i++) {
       const st = STACKS * 4 - 1 - i;
@@ -881,13 +943,16 @@ export class Table3D {
     this.wake(600);
   }
 
-  /** 胡牌：镜头保持原来的角度推到胡的那张牌上，牌在画面正中，停一会再回来 */
-  focus(at: THREE.Vector3) {
+  /** 胡牌：镜头保持原来的角度推到胡的那张牌上，牌在画面正中，停 hold 毫秒再回来 */
+  focus(at: THREE.Vector3, hold = 1500) {
     const look = at.clone().setY(0).multiplyScalar(0.8); // 往桌子中间偏一点，画面下半截不全是桌框
     const cam = look.clone().add(this.camBase.clone().sub(this.lookBase).multiplyScalar(0.55));
+    const tok = this.camToken + 1;
     void this.camMove(cam.sub(this.camBase), look.sub(this.lookBase), 480)
-      .then(() => new Promise(r => setTimeout(r, 1500)))
-      .then(() => this.camHome(900));
+      .then(() => new Promise(r => setTimeout(r, hold)))
+      .then(() => {
+        if (this.camToken === tok) void this.camHome(900);
+      });
   }
 
   /** 胡家推倒的牌从左到右依次亮一下金边 */
@@ -950,39 +1015,370 @@ export class Table3D {
     this.wake(2600);
   }
 
-  fxMeld(tiles: TileId[], color: string) {
+  /**
+   * 杠（吃碰不放特效）：明杠、补杠是一道金光砸下来；暗杠是两圈紫光荡开、紫色光点往上飘；
+   * 杠精是金光加红光，再敲一声锣。
+   */
+  fxGang(tiles: TileId[], kind: 'ming' | 'an' | 'jing') {
     const at = new THREE.Vector3();
     for (const t of tiles) at.add(this.tilePos(t));
     at.divideScalar(tiles.length);
-    this.fx.flash(at, color, 28, 750);
-    this.fx.shock(at, color, 4.6, 700);
-    this.fx.sparks(at.clone().setY(0.35), color, 70, [2.5, 7], 2.6);
-    this.fx.dust(at, 9);
-    this.shake(0.25);
-    this.wake(2000);
+    const low = at.clone().setY(0.35);
+    if (kind === 'ming') {
+      this.fx.flash(at, '#ffd27a', 34, 800);
+      this.fx.pillar(at, '#ffc95a', 3.2, 0.5, 700);
+      this.fx.shock(at, '#ffcf6a', 5, 700);
+      this.fx.sparks(low, '#ffd590', 60, [2.5, 7], 2.4);
+      this.fx.dust(at, 8);
+      this.shake(0.3);
+      snd.drum(0, 0.6, 62);
+      snd.smallGong(0.04, 0.16);
+      snd.cymbal(0.03, 0.07, 0.9);
+    } else if (kind === 'an') {
+      this.fx.flash(at, '#8f6cff', 24, 1000);
+      this.fx.shock(at, '#a48aff', 4.2, 800);
+      this.fx.shock(at, '#7357e0', 6.4, 1000, 170);
+      this.fx.embers(at, '#bba4ff', 30, 1.5);
+      this.fx.dust(at, 10, '#9a8cbc');
+      this.shake(0.22);
+      snd.drum(0, 0.7, 46);
+      snd.gong(0.06, true, 0.2);
+    } else {
+      this.fx.flash(at, '#ffcf6a', 46, 1000);
+      this.fx.pillar(at, '#ffc95a', 5, 0.6, 1000);
+      this.fx.shock(at, '#ffd36b', 5.4, 750);
+      this.fx.shock(at, '#ff8a3a', 7.6, 1000, 150);
+      this.fx.sparks(low, '#ffe0a0', 90, [3, 8], 2.6);
+      this.fx.glints(at, 8, '#fff0c8', 2.6, 1.4);
+      this.shake(0.35);
+      snd.drum(0, 0.7, 58);
+      snd.gong(0.05, false, 0.3);
+      snd.cymbal(0.05, 0.1, 1.4);
+    }
+    this.wake(2400);
   }
 
-  fxHu(tile: TileId) {
+  // ---------------- 胡牌演出 ----------------
+
+  /**
+   * 胡牌：镜头推过去，按档次放特效（档次越高越大），不同的名堂各有自己的一段：
+   * 点炮、抢杠是一道闪电从放炮那家劈过来，德国是一圈玉色的光，精钓是一根金线和水波，杠开是梅花，
+   * 小七对是七对光点盘旋上去，大七对是四下重击，十三烂是满桌乱炸的火花，七星十三烂是北斗七星，
+   * 天胡是天上劈下来的闪电、光柱和金雨，地胡是整张桌子炸开。三档以上放烟花，四档再加鞭炮纸屑。
+   * from 是放炮或被抢杠的那家在屏幕上的方位（0 下 1 右 2 上 3 左），自摸为 null。
+   */
+  fxHu(tile: TileId, st: HuStyle, from: number | null) {
     const at = this.tilePos(tile);
-    this.focus(at);
-    this.dim(0.4, 2800);
+    const T = st.tier;
+    const has = (m: Motif) => st.motifs.includes(m);
+    this.focus(at, has('qixing') ? 700 : 900 + T * 300);
+    this.dim(T >= 3 ? 0.22 : 0.4, huMoment(st) + 300);
+    if (from !== null) {
+      const src = this.put(from, 0, 0.6, RIVER_Z + 2.2, Q_FLAT).p;
+      this.fx.bolt(src, at.clone().setY(at.y + 0.4), has('qianggang') ? '#ff4a30' : '#ffb45a');
+      this.fx.flash(src, has('qianggang') ? '#ff6a4a' : '#ffb070', 45, 650);
+      snd.whoosh(0, 0.3, 0.26);
+    }
+    this.huSound(T);
+    setTimeout(() => this.huBurst(at, T), 260);
+    if (T >= 3) this.huFireworks(T);
+    if (T >= 4) {
+      setTimeout(() => this.fx.confetti(new THREE.Vector3(0, 14, 2), 320, 7), 1000);
+      if (!has('tian')) this.fx.goldRain(at, 2000, 900);
+    }
+    if (has('deguo')) this.fxDeguo(at);
+    if (has('jingdiao')) this.fxJingDiao(at);
+    if (has('gangkai')) this.fxGangKai(at);
+    if (has('xiaoqidui')) this.fxQiDui(at);
+    if (has('daqidui')) this.fxPengPeng(at);
+    if (has('shisanlan')) this.fxShiSanLan(at);
+    if (has('qixing')) this.fxQiXing(at);
+    if (has('tian')) this.fxTian(at);
+    if (has('di')) this.fxDi();
+    this.wake(huMoment(st) + 3000);
+  }
+
+  /** 胡牌的锣鼓：一档鼓 + 小锣，二档加钹，三档鼓点赶上去砸大锣，四档再放一挂鞭炮 */
+  private huSound(T: Tier) {
+    const hit = 0.26;
+    if (T >= 3) snd.roll(0, 7, hit);
+    snd.drum(hit, 0.55 + 0.1 * T, T >= 3 ? 50 : 62);
+    if (T >= 2) snd.cymbal(hit, 0.16 + 0.05 * T);
+    if (T >= 3) snd.gong(hit, T >= 4, 0.42 + 0.04 * T);
+    else snd.smallGong(hit, 0.28);
+    snd.gliss(hit + 0.05, 6 + 2 * T, 3, 1, 0.05, 0.2);
+    if (T >= 3) {
+      snd.cymbal(1.1, 0.2);
+      snd.smallGong(1.16, 0.22);
+    }
+    if (T >= 4) {
+      snd.crackers(1.0, 3.4, 26);
+      snd.gong(1.7, false, 0.4);
+    }
+  }
+
+  /** 胡的那张牌上炸开：闪光、冲击波、光柱、火花、余烬，周围的牌跳起来 */
+  private huBurst(at: THREE.Vector3, T: Tier) {
+    const k = [0, 0.75, 1, 1.25, 1.5][T];
+    const [x, y] = this.screenUv(at);
+    this.post.wave(x, y, 1000);
+    this.post.aberrate();
+    this.post.pump(0.1 + 0.1 * T, T >= 3 ? 0.3 : 0.12, 1800 + T * 600);
+    this.fx.flash(at, '#fff0d0', 110 * k, 1700);
+    this.fx.flash(at, '#ff9a4a', 50 * k, 2300, 120);
+    this.fx.shock(at, '#ffd77a', 7 + 1.5 * T, 1050);
+    this.fx.shock(at, '#ff8a4a', 4.5 + T, 950, 140);
+    this.fx.pillar(at, '#ffd36b', 9 + 2.5 * T, 0.6 + 0.12 * T, 2000);
+    this.fx.sparks(at.clone().setY(0.5), '#fff1c4', 140 + 50 * T, [4, 9 + T], 3.6);
+    this.fx.sparks(at.clone().setY(0.5), '#ff9a4a', 70 + 25 * T, [3, 9], 3);
+    this.fx.embers(at, '#ffbe5a', 40 + 25 * T, 2.6);
+    this.fx.glints(at.clone().setY(1), 6 + 4 * T);
+    this.hop(at, 6 + 1.5 * T, 0.4 + 0.15 * T);
+    this.shake(0.45 + 0.2 * T);
+  }
+
+  /** 三档以上：牌桌上空放烟花 */
+  private huFireworks(T: Tier) {
+    const colors = ['#ffd36b', '#ff5a4a', '#7dffc4', '#ffffff', '#ff9ad5', '#8fc8ff'];
+    const n = T >= 4 ? 6 : 2;
+    for (let i = 0; i < n; i++) {
+      const p = new THREE.Vector3((Math.random() - 0.5) * 18, 9 + Math.random() * 5, (Math.random() - 0.5) * 8 + 1);
+      const d = 900 + i * (T >= 4 ? 330 : 420);
+      this.fx.firework(p, colors[(i + (T >= 4 ? 0 : 1)) % colors.length], 150, d);
+      snd.boom(d / 1000, 0.32);
+    }
+  }
+
+  /** 德国：一圈玉色的光点绕着那张牌升上去，再一道白玉光柱 */
+  private fxDeguo(at: THREE.Vector3) {
+    const d = 500;
+    this.fx.pillar(at, '#a8ffe0', 13, 1.2, 2400, d);
+    this.fx.shock(at, '#dafff2', 7, 1000, d);
+    for (let i = 0; i < 10; i++) {
+      const a0 = (i / 10) * Math.PI * 2;
+      this.fx.orb(false, i % 2 ? '#c9ffe9' : '#7dffc4', {
+        path: k => new THREE.Vector3(at.x + Math.cos(a0 + k * 4) * (2.4 - k), 0.4 + k * 6, at.z + Math.sin(a0 + k * 4) * (2.4 - k)),
+        size: k => 0.9 * (1 - k * 0.5),
+        alpha: k => Math.min(1, k * 6) * (1 - k),
+      }, 1800, d + i * 40);
+    }
+    setTimeout(() => this.fx.glints(at.clone().setY(1.5), 10, '#dafff0'), d + 300);
+    [12, 14, 17].forEach((s, i) => snd.bell(d / 1000 + i * 0.12, s, 0.13));
+  }
+
+  /** 精钓：从上面垂下一根金线钓住那张牌，桌面上一圈圈水波 */
+  private fxJingDiao(at: THREE.Vector3) {
+    const d = 450;
+    this.fx.beam(at.clone().setY(30), at.clone().setY(at.y + 0.5), '#ffe7a0', 0.05, { grow: 320, hold: 1100, fade: 600, delay: d, k: 4 });
+    for (let i = 0; i < 3; i++) {
+      this.fx.shock(at, '#a8dcff', 4 + i * 2, 1300, d + 350 + i * 300);
+      snd.drop((d + 350 + i * 300) / 1000, 0.22 - i * 0.04);
+    }
+    this.fx.orb(true, '#fff2c0', {
+      path: () => at.clone().setY(at.y + 0.7),
+      size: k => 1.6 + Math.sin(k * 20) * 0.3,
+      alpha: k => Math.min(1, k * 5) * (1 - k),
+    }, 1600, d + 300);
+  }
+
+  /** 杠开（杠上开花）：一朵梅花炸开，再从上面飘下一阵花瓣 */
+  private fxGangKai(at: THREE.Vector3) {
+    setTimeout(() => this.fx.petals(at.clone().setY(at.y + 0.8), 130), 300);
+    setTimeout(() => this.fx.petals(at.clone().setY(9), 110, 6), 800);
+    snd.gliss(0.35, 12, 14, -1, 0.07, 0.17);
+    snd.bell(0.3, 15, 0.12);
+  }
+
+  /** 小七对：七对光点一对一对盘旋着升上去 */
+  private fxQiDui(at: THREE.Vector3) {
+    for (let i = 0; i < 7; i++) {
+      for (let j = 0; j < 2; j++) {
+        const a0 = (i / 7) * Math.PI * 2 + j * 0.42;
+        this.fx.orb(false, j ? '#fff3cf' : '#ffc95a', {
+          path: k => new THREE.Vector3(at.x + Math.cos(a0 + k * 5) * (1.2 + k * 2.2), 0.6 + k * 7, at.z + Math.sin(a0 + k * 5) * (1.2 + k * 2.2)),
+          size: k => 1.1 - k * 0.5,
+          alpha: k => Math.min(1, k * 5) * (1 - k * k),
+        }, 1900, 420 + i * 110);
+      }
+      snd.bell(0.42 + i * 0.11, 8 + i, 0.1);
+    }
+  }
+
+  /** 大七对：四下重击，整张桌子跟着跳 */
+  private fxPengPeng(at: THREE.Vector3) {
+    for (let i = 0; i < 4; i++) {
+      const d = 520 + i * 300;
+      setTimeout(() => {
+        this.fx.shock(at, i % 2 ? '#ffb347' : '#ffd77a', 8 + i * 2.5, 800);
+        this.fx.flash(at, '#ffcc88', 40 + i * 15, 600);
+        this.fx.dust(at, 10);
+        this.fx.sparks(at.clone().setY(0.4), '#ffd590', 50, [3, 7]);
+        this.hop(at, 12 + i * 3, 0.35 + i * 0.1, 16);
+        this.shake(0.5 + i * 0.15);
+      }, d);
+      snd.drum(d / 1000, 0.6 + i * 0.08, 52);
+    }
+    snd.cymbal(1.42, 0.3);
+  }
+
+  /** 十三烂：十三处五颜六色的火花满桌乱炸 */
+  private fxShiSanLan(at: THREE.Vector3) {
+    const colors = ['#ffd36b', '#ff8a5a', '#9fe8ff', '#b6ff9f', '#ffb8e1'];
+    for (let i = 0; i < 13; i++) {
+      const d = 450 + i * 75;
+      const p = new THREE.Vector3(at.x * 0.4 + (Math.random() - 0.5) * 14, 0.4, at.z * 0.4 + (Math.random() - 0.5) * 10);
+      const c = colors[i % colors.length];
+      setTimeout(() => {
+        this.fx.sparks(p, c, 40, [2.5, 7], 3);
+        this.fx.glints(p.clone().setY(1), 2, c);
+      }, d);
+      snd.pluck(d / 1000, 5 + ((i * 3) % 11), 0.16);
+    }
+  }
+
+  /** 七星十三烂：北斗七星一颗颗亮起来连成勺子，再一起落进胡的那张牌 */
+  private fxQiXing(at: THREE.Vector3) {
+    // 北斗七星（天枢、天璇、天玑、天权、玉衡、开阳、摇光）在天上的大致位置，单位是度
+    const STARS: [number, number][] = [[0.5, 6.75], [0.26, 1.4], [7.7, -1.3], [10.8, 2], [16.2, 0.96], [20.5, -0.1], [23.9, -5.7]];
+    const LINES = [[0, 1], [1, 2], [2, 3], [3, 0], [3, 4], [4, 5], [5, 6]];
+    // 摆在镜头回到原位时正对镜头的一个平面上，在牌桌上空
+    const m = new THREE.Matrix4().lookAt(this.camBase, this.lookBase, Y);
+    const right = new THREE.Vector3().setFromMatrixColumn(m, 0);
+    const up = new THREE.Vector3().setFromMatrixColumn(m, 1);
+    const c = this.lookBase.clone().lerp(this.camBase, 0.36);
+    const pos = STARS.map(([x, y]) => c.clone().addScaledVector(right, (x - 12.2) * 0.62).addScaledVector(up, (y - 0.4) * 0.62 + 1.5));
+    const t0 = 1700;
+    const step = 200;
+    const lineAt = t0 + 7 * step;
+    const shoot = lineAt + 900;
+    const fall = 420;
+    const target = at.clone().setY(at.y + 0.5);
+    const notes = [10, 11, 12, 13, 14, 15, 17];
+    pos.forEach((p, i) => {
+      const appear = t0 + i * step;
+      const total = shoot + fall - appear;
+      const ks = (shoot - appear) / total;
+      this.fx.orb(true, '#fff6dc', {
+        path: k => (k < ks ? p : p.clone().lerp(target, ((k - ks) / (1 - ks)) ** 2)),
+        size: k => (k < ks
+          ? 2.4 * Math.min(1, (k * total) / 180) * (1 + 0.12 * Math.sin((k * total) / 90))
+          : 2.4 * (1 - (0.6 * (k - ks)) / (1 - ks))),
+        alpha: k => Math.min(1, (k * total) / 120),
+      }, total, appear, 3.2);
+      setTimeout(() => this.fx.glints(p, 3, '#fff6dc', 2.2), appear);
+      snd.bell(appear / 1000, notes[i], 0.13);
+    });
+    LINES.forEach(([a, b], i) => this.fx.beam(pos[a], pos[b], '#ffe9b0', 0.035, {
+      grow: 160, hold: shoot - lineAt - i * 60 - 160, fade: 200, delay: lineAt + i * 60, k: 2.6,
+    }));
+    snd.gliss(lineAt / 1000, 7, 10, 1, 0.06, 0.12);
+    snd.whoosh(shoot / 1000, 0.35, 0.4);
     setTimeout(() => {
-      const [x, y] = this.screenUv(at);
-      this.post.wave(x, y, 1000);
-      this.post.aberrate();
-      this.fx.flash(at, '#fff0d0', 140, 1700);
-      this.fx.flash(at, '#ff9a4a', 60, 2300, 120);
-      this.fx.shock(at, '#ffd77a', 10, 1050);
-      this.fx.shock(at, '#ff8a4a', 6.5, 950, 140);
-      this.fx.pillar(at, '#ffd36b', 13, 0.8, 2000);
-      this.fx.sparks(at.clone().setY(0.5), '#fff1c4', 230, [4, 13], 3.6);
-      this.fx.sparks(at.clone().setY(0.5), '#ff9a4a', 120, [3, 9], 3);
-      this.fx.embers(at, '#ffbe5a', 90, 2.6);
-      this.fx.glints(at.clone().setY(1), 14);
-      this.hop(at, 9, 0.7);
-      this.shake(0.9);
-    }, 260);
-    this.wake(3800);
+      this.huBurst(at, 4);
+      this.fx.pillar(at, '#fff3c8', 22, 1.4, 2400);
+    }, shoot + fall);
+    snd.gong((shoot + fall) / 1000, false, 0.5);
+    snd.cymbal((shoot + fall) / 1000, 0.3);
+  }
+
+  /** 天胡：天上劈下几道闪电，落下一根大光柱和一阵金雨 */
+  private fxTian(at: THREE.Vector3) {
+    for (let i = 0; i < 3; i++) {
+      const p = new THREE.Vector3((Math.random() - 0.5) * 16, 0.2, (Math.random() - 0.5) * 12);
+      this.fx.bolt(p.clone().setY(34), p, '#dfe8ff', 120 + i * 180);
+      setTimeout(() => {
+        this.fx.flash(p, '#dfe8ff', 90, 500);
+        this.fx.shock(p, '#dfe8ff', 5, 700);
+      }, 160 + i * 180);
+    }
+    this.fx.pillar(at, '#fff3c8', 40, 2.4, 3400, 300);
+    this.fx.goldRain(at, 2600, 500);
+    snd.thunder(0.1);
+  }
+
+  /** 地胡：桌面整个炸开，三圈大冲击波，所有牌都跳起来 */
+  private fxDi() {
+    const c = new THREE.Vector3(0, 0, 1.5);
+    for (let i = 0; i < 3; i++) {
+      setTimeout(() => {
+        this.fx.shock(c, '#ffb35a', 14 + i * 6, 1100);
+        this.fx.embers(c, '#ffb35a', 60, 2.4, 6);
+        this.fx.dust(c, 14);
+        this.hop(c, 30, 0.6, 14);
+        this.shake(0.9);
+      }, 400 + i * 380);
+      snd.drum(0.4 + i * 0.38, 0.8 + i * 0.05, 44);
+    }
+    snd.thunder(0.35);
+  }
+
+  /** 结算画面上大字砸下来的时候，三档以上牌桌上空再放几朵烟花（隔着半透明的结算画面也看得到） */
+  fxCelebrate(T: Tier) {
+    const colors = ['#ffd36b', '#ff5a4a', '#ffffff', '#7dffc4', '#ff9ad5'];
+    const n = T >= 4 ? 5 : 2;
+    for (let i = 0; i < n; i++) {
+      const p = new THREE.Vector3((Math.random() - 0.5) * 20, 10 + Math.random() * 4, (Math.random() - 0.5) * 8);
+      const d = 150 + i * 380;
+      this.fx.firework(p, colors[i % colors.length], 170, d);
+      snd.boom(d / 1000, 0.26);
+    }
+    this.wake(n * 400 + 3500);
+  }
+
+  // ---------------- 精分演出 ----------------
+
+  /** 亮精那一排刚摆好：每家闪一下 */
+  fxSpotIn(pos: number) {
+    const c = SPOT_AT[pos];
+    this.fx.flash(c, '#ffd38a', 26, 700);
+    this.fx.glints(c, 4, '#fff0c8', 2.4, 2.5);
+    this.wake(1500);
+  }
+
+  /** 冲关、霸王精：level 是冲关的档次（0 没冲关，1~3 越来越大），霸王再加一层红金色的 */
+  fxSpot(pos: number, level: number, bawang: boolean) {
+    const c = SPOT_AT[pos];
+    const floor = c.clone().setY(0.04);
+    if (level >= 1) {
+      this.fx.flash(c, '#ffd38a', 40 + 25 * level, 1100);
+      this.fx.shock(floor, '#ffcf6a', 5 + 2.5 * level, 900);
+      this.fx.sparks(c, '#ffe2a0', 60 + 50 * level, [3, 6 + 2 * level], 3);
+      this.fx.embers(c, '#ffb453', 20 + 20 * level, 2.4, 2.5);
+      if (level >= 2) {
+        this.fx.pillar(floor, '#ffcf6a', 10 + 3 * level, 1.4, 1600);
+        this.hop(floor, 9, 0.35, 12);
+      }
+      if (level >= 3) {
+        this.fx.firework(c.clone().setY(11), '#ffd36b', 150, 300);
+        this.fx.firework(c.clone().add(new THREE.Vector3(3, 9, -2)), '#ff6a4a', 130, 650);
+        snd.boom(0.3, 0.3);
+        snd.boom(0.65, 0.28);
+      }
+      this.shake(0.25 + 0.2 * level);
+      snd.drum(0, 0.5 + 0.1 * level, 64);
+      snd.smallGong(0.05, 0.22 + 0.04 * level);
+      if (level >= 2) snd.cymbal(0.05, 0.2 + 0.05 * level);
+      if (level >= 3) snd.crackers(0.4, 1.8, 24);
+    }
+    if (bawang) {
+      const d = level ? 700 : 450;
+      setTimeout(() => {
+        this.fx.flash(c, '#ff7a4a', 90, 1400);
+        this.fx.pillar(floor, '#ff8a4a', 18, 2, 2200);
+        this.fx.shock(floor, '#ff5a3a', 9, 1000);
+        this.fx.shock(floor, '#ffd36b', 6, 900, 160);
+        this.fx.sparks(c, '#ff9a6a', 160, [4, 11], 3.4);
+        this.fx.embers(c, '#ff8a4a', 70, 2.6, 3);
+        this.hop(floor, 14, 0.55, 12);
+        this.shake(0.8);
+        const [x, y] = this.screenUv(c);
+        this.post.wave(x, y, 900);
+      }, d);
+      snd.roll(d / 1000 - 0.45, 6, 0.45);
+      snd.gong(d / 1000, true, 0.48);
+      snd.cymbal(d / 1000, 0.28);
+    }
+    this.wake(3500);
   }
 
 }

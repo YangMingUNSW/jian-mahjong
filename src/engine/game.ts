@@ -71,6 +71,24 @@ export interface HuInfo extends HuFactors {
   pay: number[];
 }
 
+/** 听牌时等的一种牌 */
+export interface TingWait {
+  kind: Kind;
+  /** 自己看得见的牌之外还剩几张 */
+  left: number;
+  /** 摸到这张自摸的结果；不能自摸时为 null */
+  zimo: HuInfo | null;
+  /** 别人打出这张、点炮胡的结果（按闲家放炮算）；不能点炮胡时为 null */
+  dianpao: HuInfo | null;
+}
+
+/** 听牌：等哪些牌、各能胡成什么 */
+export interface Ting {
+  waits: TingWait[];
+  /** 精钓：摸到什么都能胡，只能自摸 */
+  jingDiao: boolean;
+}
+
 export interface HandResult {
   handNo: number;
   dealer: Seat;
@@ -505,21 +523,36 @@ export class Game {
 
   private win(s: Seat, from: Seat | null, tile: TileId, rob: boolean) {
     const p = this.players[s];
+    if (from !== null) p.hand.push(tile);
+    const best = this.bestHu(s, p.hand, from, tile, rob);
+    if (!best) throw new Error('这手牌胡不了');
+    this.ev.push({ type: 'hu', seat: s, from, tile, zimo: from === null, qiangGang: rob });
+    this.finish(best);
+  }
+
+  /**
+   * hand（含胡的那张 tile 的 14 张暗手）按对胡家最有利的牌型算出的胡牌结果，胡不了返回 null；不改动牌局。
+   * bo 不为 null 是听牌提示在估算：不算天胡、地胡、杠开，博精张数用 bo。
+   */
+  private bestHu(s: Seat, hand: TileId[], from: Seat | null, tile: TileId, rob: boolean,
+    bo: [number, number] | null = null): HuInfo | null {
+    const p = this.players[s];
     const zimo = from === null;
-    if (!zimo) p.hand.push(tile);
-    const options = this.winOptionsFor(p, p.hand, zimo ? null : tile);
+    const options = this.winOptionsFor(p, hand, zimo ? null : tile);
+    if (!options.length) return null;
 
     let jingDiao = false;
     if (zimo) {
       // 天胡没有"刚摸的牌"，任意拿掉一张试
-      const candidates = this.discards === 0 && s === this.dealer ? [...new Set(p.hand)] : [tile];
+      const candidates = !bo && this.discards === 0 && s === this.dealer ? [...new Set(hand)] : [tile];
       jingDiao = candidates.some(x => {
-        const { c, w } = this.split(p.hand.filter(y => y !== x));
+        const { c, w } = this.split(hand.filter(y => y !== x));
         return isJingDiaoReady(c, w, 4 - p.melds.length);
       });
     }
-    const tianHu = zimo && s === this.dealer && this.discards === 0 && !this.anyCall;
-    const diHu = zimo && s !== this.dealer && p.draws === 1 && !this.anyCall;
+    const tianHu = !bo && zimo && s === this.dealer && this.discards === 0 && !this.anyCall;
+    const diHu = !bo && zimo && s !== this.dealer && p.draws === 1 && !this.anyCall;
+    const [boZheng, boFu] = bo ?? [p.boZheng, p.boFu];
 
     let best: HuInfo | null = null;
     let bestSum = -1;
@@ -528,8 +561,8 @@ export class Game {
         winner: s, from, dealer: this.dealer, base: SHAPE_BASE[o.shape], deguo: o.deguo,
         // 十三烂、七星十三烂没有精钓
         jingDiao: jingDiao && o.shape !== 'shisanlan' && o.shape !== 'qixing',
-        gangKai: zimo && this.afterKong, qiangGang: rob, tianHu, diHu,
-        boZheng: p.boZheng, boFu: p.boFu,
+        gangKai: !bo && zimo && this.afterKong, qiangGang: rob, tianHu, diHu,
+        boZheng, boFu,
       };
       const pay = huPay(f, this.config.cap);
       const sum = pay.reduce((a, b) => a + b, 0);
@@ -538,9 +571,59 @@ export class Game {
         best = { ...f, tile, shape: o.shape, zimo, pay };
       }
     }
-    if (!best) throw new Error('这手牌胡不了');
-    this.ev.push({ type: 'hu', seat: s, from, tile, zimo, qiangGang: rob });
-    this.finish(best);
+    return best;
+  }
+
+  /** 现在胡会怎么算（胡、自摸按钮上显示）：自摸不传 claim */
+  previewHu(s: Seat, claim?: ClaimOptions): HuInfo | null {
+    const p = this.players[s];
+    if (claim) return this.bestHu(s, [...p.hand, claim.tile], claim.from, claim.tile, claim.rob);
+    return this.bestHu(s, p.hand, null, this.lastDrawn ?? p.hand[p.hand.length - 1], false);
+  }
+
+  /**
+   * 听牌提示：s 打掉 discard 以后（不传就是现在手里的牌）等哪些牌、各能胡成什么；没听牌返回 null。
+   * 剩几张只按 s 自己看得见的牌算：自己的手牌、各家牌河和明牌、翻开的精。
+   */
+  tingFor(s: Seat, discard: TileId | null = null): Ting | null {
+    const p = this.players[s];
+    const hand = discard === null ? p.hand.slice() : p.hand.filter(t => t !== discard);
+    if (hand.length % 3 !== 1) return null;
+    const bojing = this.config.mode === 'bojing';
+    const bo: [number, number] = [p.boZheng, p.boFu];
+    if (discard !== null && bojing && this.isWild(discard)) bo[kindOf(discard) === this.jing[0] ? 0 : 1]++;
+    const boCount = bo[0] + bo[1];
+    const zimoOk = !(bojing && this.config.noBoJing === 'none' && boCount === 0);
+    const { c, w } = this.split(hand);
+    const jingDiao = isJingDiaoReady(c, w, 4 - p.melds.length);
+    // 精钓只能自摸；博精玩法里没博过精只能自摸
+    const dianOk = !jingDiao && !(bojing && this.config.noBoJing !== 'any' && boCount === 0);
+
+    const seen = emptyCounts();
+    for (const t of p.hand) seen[kindOf(t)]++;
+    for (const q of this.players) {
+      for (const t of q.river) seen[kindOf(t)]++;
+      for (const m of q.melds) {
+        if (m.type === 'angang' && q !== p) continue; // 别人的暗杠扣着
+        for (const t of m.tiles) seen[kindOf(t)]++;
+      }
+    }
+    for (const t of [this.upperTile, this.lowerTile]) if (t >= 0) seen[kindOf(t)]++;
+
+    // 点炮按闲家放炮估算
+    const shooter = [1, 2, 3].map(d => (s + d) % 4).find(x => x !== this.dealer)!;
+    const waits: TingWait[] = [];
+    for (let k = 0; k < 34; k++) {
+      const id = [0, 1, 2, 3].map(i => k * 4 + i).find(t => !hand.includes(t));
+      if (id === undefined) continue;
+      const full = [...hand, id];
+      const zimo = this.bestHu(s, full, null, id, false, bo);
+      if (!zimo) continue;
+      // 博精玩法里别人博出来的精不能胡
+      const dianpao = dianOk && !(bojing && this.isWildKind(k)) ? this.bestHu(s, full, shooter, id, false, bo) : null;
+      waits.push({ kind: k, left: Math.max(0, 4 - seen[k]), zimo: zimoOk ? zimo : null, dianpao });
+    }
+    return waits.length ? { waits, jingDiao } : null;
   }
 
   private lowerSettlement(): JingSettlement {
