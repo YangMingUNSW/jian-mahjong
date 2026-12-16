@@ -38,6 +38,61 @@ export interface RenderOpts {
   stage?: 'wall' | 'deal';
 }
 
+// 喊字用的毛笔字体（马善政毛笔楷书，OFL，只截了用到的字），见 CREDITS.md
+const brush = new FontFace('JM Brush', `url(${import.meta.env.BASE_URL}media/fonts/mashanzheng-callout.woff2)`);
+document.fonts.add(brush);
+void brush.load().catch(() => undefined);
+
+/** 喊字后面那一笔墨：圆头起笔、中段饱满、尾巴收细带飞白，边缘有一点起伏。当遮罩用，颜色由 CSS 给 */
+function brushStroke(): string {
+  let seed = 11;
+  const rnd = () => ((seed = (seed * 1664525 + 1013904223) >>> 0) / 4294967296);
+  const ph = Array.from({ length: 6 }, () => rnd() * 6.28);
+  // 边缘起伏：几个低频正弦叠起来，再加一点细小的毛刺
+  const wobble = (k: number, i: number) =>
+    2.6 * Math.sin(k * 7 + ph[i]) + 1.6 * Math.sin(k * 17 + ph[i + 2]) + 0.8 * Math.sin(k * 43 + ph[i + 4]) + (rnd() - 0.5) * 0.9;
+  const width = (k: number) => {
+    const head = Math.sqrt(Math.min(1, k / 0.05));
+    const tail = k < 0.62 ? 1 : Math.pow(1 - (k - 0.62) / 0.38, 0.8);
+    return 33 * head * (0.35 + 0.65 * tail) * (1 + 0.08 * Math.sin(k * 5 + 1));
+  };
+  const center = (k: number) => 54 + 4 * Math.sin(k * 3.2 + 0.4) - 7 * k;
+  const top: string[] = [];
+  const bot: string[] = [];
+  for (let x = 8; x <= 392; x += 4) {
+    const k = (x - 8) / 384;
+    const w = width(k);
+    top.push(`${x},${(center(k) - w + wobble(k, 0)).toFixed(1)}`);
+    bot.push(`${x},${(center(k) + w + wobble(k, 1)).toFixed(1)}`);
+  }
+  let d = `M${top.join('L')}L${bot.reverse().join('L')}Z`;
+  // 飞白：尾段里挖出几道两头尖的细缝（evenodd 让它们变成镂空）
+  for (let i = 0; i < 9; i++) {
+    const k0 = 0.5 + rnd() * 0.3;
+    const k1 = Math.min(0.97, k0 + 0.12 + rnd() * 0.2);
+    const off = (rnd() - 0.5) * 1.4;
+    const x0 = 8 + k0 * 384;
+    const x1 = 8 + k1 * 384;
+    const y0 = center(k0) + off * width(k1) * 0.8;
+    const y1 = center(k1) + off * width(k1) * 0.8;
+    const h = 0.6 + rnd() * 1.4;
+    const xm = (x0 + x1) / 2;
+    const ym = (y0 + y1) / 2;
+    d += `M${x0},${y0}Q${xm},${ym - h} ${x1},${y1}Q${xm},${ym + h} ${x0},${y0}Z`;
+  }
+  // 溅点：起笔和收笔附近零星几滴
+  for (let i = 0; i < 6; i++) {
+    const head = i < 3;
+    const cx = head ? 4 + rnd() * 26 : 360 + rnd() * 36;
+    const cy = center(head ? 0 : 1) + (rnd() - 0.5) * 60;
+    const r = 0.8 + rnd() * 2.4;
+    d += `M${cx - r},${cy}a${r},${r} 0 1,0 ${2 * r},0a${r},${r} 0 1,0 ${-2 * r},0Z`;
+  }
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 100" preserveAspectRatio="none"><path fill-rule="evenodd" d="${d}"/></svg>`;
+  return `url("data:image/svg+xml,${encodeURIComponent(svg)}")`;
+}
+document.documentElement.style.setProperty('--brush', brushStroke());
+
 function div(cls: string, html = ''): HTMLDivElement {
   const d = document.createElement('div');
   d.className = cls;
@@ -182,25 +237,52 @@ export class View {
   // ---------------- 特效 ----------------
 
   callout(seat: Seat | null, text: string, cls = '') {
-    const [x, y] = seat === null ? [640, 300] : CALLOUT_AT[this.posOf(seat)];
-    const e = div(`callout ${cls}`);
-    e.textContent = text;
+    const hu = cls.includes('hu');
+    const [x, y] = seat === null || hu ? [640, 330] : CALLOUT_AT[this.posOf(seat)];
+    const small = cls.includes('small');
+    const e = div(`callout ${cls}`, `${hu ? '<i class="rays"></i>' : ''}${small ? '' : '<i class="swipe"></i>'}<span class="word"><b>${text}</b></span>`);
     e.style.left = `${x}px`;
     e.style.top = `${y}px`;
     this.fx.appendChild(e);
+    const dur = hu ? 2000 : small ? 1100 : 1250;
     e.animate([
-      { transform: 'translate(-50%,-50%) scale(2.3)', opacity: 0 },
-      { transform: 'translate(-50%,-50%) scale(0.92)', opacity: 1, offset: 0.2 },
-      { transform: 'translate(-50%,-50%) scale(1)', opacity: 1, offset: 0.32 },
-      { transform: 'translate(-50%,-50%) scale(1)', opacity: 1, offset: 0.78 },
-      { transform: 'translate(-50%,-50%) scale(1.12)', opacity: 0 },
-    ], { duration: cls.includes('hu') ? 1600 : 1000, easing: 'ease-out' }).onfinish = () => e.remove();
+      { opacity: 0, transform: 'translate(-50%,-50%)' },
+      { opacity: 1, transform: 'translate(-50%,-50%)', offset: 0.06 },
+      { opacity: 1, transform: 'translate(-50%,-50%)', offset: 0.8 },
+      { opacity: 0, transform: 'translate(-50%,-62%)' },
+    ], { duration: dur, easing: 'ease-out' }).onfinish = () => e.remove();
+    // 先刷一笔墨，字再砸下来，然后一道光扫过
+    e.querySelector('.rays')?.animate([
+      { transform: 'translate(-50%,-50%) scale(.3) rotate(0deg)', opacity: 0 },
+      { transform: 'translate(-50%,-50%) scale(1) rotate(12deg)', opacity: 1, offset: 0.2 },
+      { transform: 'translate(-50%,-50%) scale(1.08) rotate(40deg)', opacity: 0.85, offset: 0.8 },
+      { transform: 'translate(-50%,-50%) scale(1.15) rotate(50deg)', opacity: 0 },
+    ], { duration: dur, easing: 'ease-out' });
+    e.querySelector('.swipe')?.animate([
+      { clipPath: 'inset(0 100% 0 0)' },
+      { clipPath: 'inset(0 0 0 0)', offset: 0.16 },
+      { clipPath: 'inset(0 0 0 0)' },
+    ], { duration: dur, easing: 'cubic-bezier(.2,.8,.2,1)' });
+    e.querySelector('.word')!.animate([
+      { transform: 'scale(1.9)', filter: 'blur(12px)', opacity: 0 },
+      { transform: 'scale(1.9)', filter: 'blur(12px)', opacity: 0, offset: small ? 0 : 0.08 },
+      { transform: 'scale(0.93)', filter: 'blur(0px)', opacity: 1, offset: small ? 0.16 : 0.22 },
+      { transform: 'scale(1)', filter: 'blur(0px)', opacity: 1, offset: small ? 0.24 : 0.3 },
+      { transform: 'scale(1)', filter: 'blur(0px)', opacity: 1, offset: 0.82 },
+      { transform: 'scale(1.06)', filter: 'blur(4px)', opacity: 0 },
+    ], { duration: dur, easing: 'ease-out' });
+    e.querySelector('b')!.animate([
+      { backgroundPosition: '100% 0' },
+      { backgroundPosition: '100% 0', offset: 0.28 },
+      { backgroundPosition: '0% 0', offset: 0.62 },
+      { backgroundPosition: '0% 0' },
+    ], { duration: dur });
   }
 
   flash() {
     const f = div('flash');
     this.fx.appendChild(f);
-    f.animate([{ opacity: 0.8 }, { opacity: 0 }], { duration: 500, easing: 'ease-out' }).onfinish = () => f.remove();
+    f.animate([{ opacity: 0.35 }, { opacity: 0 }], { duration: 450, easing: 'ease-out' }).onfinish = () => f.remove();
   }
 
   floatDeltas(d: number[]) {
@@ -229,9 +311,9 @@ export class View {
     setTimeout(() => this.table.fxMeld(m.tiles, MELD_COLOR[m.type]), 300);
   }
 
-  fxHu(seat: Seat, tile: TileId) {
+  fxHu(tile: TileId) {
     this.flash();
-    this.table.fxHu(this.posOf(seat), tile);
+    this.table.fxHu(tile);
   }
 
   // ---------------- 开局翻精 ----------------

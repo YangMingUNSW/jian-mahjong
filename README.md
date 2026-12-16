@@ -27,6 +27,7 @@ npm run dev
 - [规则](docs/rules.md)
 - [算分](docs/scoring.md)
 - [开发约定](CLAUDE.md)
+- [素材来源](CREDITS.md)
 
 ## 进度
 
@@ -39,4 +40,4 @@ npm run dev
 
 ## 许可
 
-[MIT](LICENSE)
+代码用 [MIT](LICENSE) 许可。牌面、贴图、环境光和字体来自外部，各自的许可见 [素材来源](CREDITS.md)。

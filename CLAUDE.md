@@ -5,10 +5,16 @@
 ## 技术栈
 
 - Vite + TypeScript，Vitest 测试。
-- 牌桌用 Three.js 画成 3D：台灯光照和阴影、环境反射、带清漆的牌、后期（环境光遮蔽、辉光、景深、调色）、粒子。
+- 牌桌用 Three.js 画成 3D：HDR 环境光加台灯和阴影、PBR 材质（绒布、清漆木框、黄铜、带清漆的牌）、后期（环境光遮蔽、辉光、景深、调色）。
+- 特效用 three.quarks 粒子（火花、余烬、灰尘、星光、浮尘），加上桌面冲击波、光柱和会照亮周围的点光源。
 - 骰子用 cannon-es 做物理模拟：先在后台算完整个过程，再把朝上的面换成引擎摇出的点数播放。
-- 名牌、按钮、弹窗是盖在上面的网页元素，动画用 Web Animations API。
-- 牌面是代码画的 SVG，桌布、木纹、刻字的法线贴图都用 canvas 现画，音效用 Web Audio 合成，不引入外部素材。
+- 名牌、按钮、弹窗是盖在上面的网页元素，动画用 Web Animations API；吃碰杠胡的喊字用毛笔字体。
+- 音效用 Web Audio 合成；牌面刻字的法线贴图、粒子和光效的贴图用 canvas 现画。
+
+## 外部素材
+
+- 可以用免费许可的外部素材（CC0、OFL、MIT 之类），放在 `public/media/`（牌面 SVG 在 `src/ui/tiles/`）。
+- 每加一个素材，在 `CREDITS.md` 里写上来源、作者、许可和改动。
 
 ## 目录
 
@@ -18,7 +24,9 @@ src/engine/    规则引擎：纯逻辑，不碰 DOM
 src/ai/        电脑对手
 src/ui/        网页界面（view.ts）、牌面 SVG、音效
                3D：table3d.ts 牌桌和牌的动画；scene3d.ts 房间、灯光、牌桌、中控台；tiles3d.ts 牌的模型和材质
-               textures3d.ts 代码画的贴图；dice3d.ts 物理骰子；post3d.ts 后期；fx3d.ts 特效
+               textures3d.ts 代码画的贴图；dice3d.ts 物理骰子；post3d.ts 后期；vfx3d.ts 粒子和光效
+               tiles/ 牌面 SVG（外部素材）
+public/media/  环境光 HDR、桌布和木纹贴图、字体（外部素材，来源见 CREDITS.md）
 tests/         测试
 ```
 

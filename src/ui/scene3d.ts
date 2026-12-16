@@ -1,13 +1,23 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
-import { canvas, colorTex, feltMaps, woodMap } from './textures3d';
+import { HDRLoader } from 'three/addons/loaders/HDRLoader.js';
+import { canvas, colorTex } from './textures3d';
 
-// 房间和牌桌：暗色房间里一盏暖色吊灯照着牌桌；绒布台面、红木桌边、钢琴漆中控台。
-// 另外搭一个只用来算反射的"环境房间"，让亮面的牌能映出灯和窗。
+// 房间和牌桌。
+// - 环境光、反射和背景用 Poly Haven 的 HDRI：亮面的牌、漆面木框、铜条都能映出真实的房间。
+// - 一盏暖色吊灯从正上方照着牌桌，投出柔和的阴影。
+// - 桌布是染成墨绿的麂皮绒，木框是上了漆的樱桃木、四角斜接，贴图都来自 Poly Haven。
+// 素材来源和许可见 CREDITS.md。
+
+const MEDIA = `${import.meta.env.BASE_URL}media/`;
 
 export const FELT = 14.4;
 export const CONSOLE = 5.4;
 export const CONSOLE_H = 0.34;
+/** 木框的宽度、高出桌布多少、往下伸多深 */
+const RAIL_W = 2;
+const RAIL_H = 0.95;
+const RAIL_DOWN = 1.4;
 
 export interface Box { pos: THREE.Vector3; half: THREE.Vector3 }
 
@@ -21,55 +31,101 @@ export interface ConsoleInfo {
   jing: boolean;
 }
 
-function environment(renderer: THREE.WebGLRenderer) {
-  const env = new THREE.Scene();
-  const basic = (hex: string, k: number, side: THREE.Side = THREE.FrontSide) =>
-    new THREE.MeshBasicMaterial({ color: new THREE.Color(hex).multiplyScalar(k), side });
-  const room = new THREE.Mesh(new THREE.BoxGeometry(90, 44, 90), basic('#1c1612', 1, THREE.BackSide));
-  room.position.y = 14;
-  env.add(room);
-  const lamp = new THREE.Mesh(new THREE.CircleGeometry(6, 48), basic('#ffd7a3', 7));
-  lamp.rotation.x = Math.PI / 2;
-  lamp.position.set(0, 30, 3);
-  env.add(lamp);
-  for (const sx of [-1, 1]) {
-    const p = new THREE.Mesh(new THREE.PlaneGeometry(16, 9), basic('#dce6ff', 2.4));
-    p.position.set(sx * 42, 13, -8);
-    p.lookAt(0, 6, 0);
-    env.add(p);
+/** 以原点为中心、半边长 half 的圆角方形路径；r = 0 就是直角 */
+function square(p: THREE.Shape | THREE.Path, half: number, r: number) {
+  const h = half;
+  if (r <= 0) {
+    p.moveTo(-h, -h);
+    p.lineTo(h, -h);
+    p.lineTo(h, h);
+    p.lineTo(-h, h);
+    p.lineTo(-h, -h);
+    return;
   }
-  const strip = new THREE.Mesh(new THREE.PlaneGeometry(60, 4.5), basic('#ffe2bd', 1.8));
-  strip.position.set(0, 15, -44);
-  env.add(strip);
-  const front = new THREE.Mesh(new THREE.PlaneGeometry(40, 10), basic('#ffe9cf', 0.9));
-  front.position.set(0, 16, 44);
-  front.rotation.y = Math.PI;
-  env.add(front);
-  const bounce = new THREE.Mesh(new THREE.PlaneGeometry(36, 36), basic('#14402f', 0.9));
-  bounce.rotation.x = -Math.PI / 2;
-  bounce.position.y = -0.6;
-  env.add(bounce);
-  const pm = new THREE.PMREMGenerator(renderer);
-  const tex = pm.fromScene(env, 0.025).texture;
-  pm.dispose();
-  return tex;
+  p.moveTo(-h + r, -h);
+  p.lineTo(h - r, -h);
+  p.quadraticCurveTo(h, -h, h, -h + r);
+  p.lineTo(h, h - r);
+  p.quadraticCurveTo(h, h, h - r, h);
+  p.lineTo(-h + r, h);
+  p.quadraticCurveTo(-h, h, -h, h - r);
+  p.lineTo(-h, -h + r);
+  p.quadraticCurveTo(-h, -h, -h + r, -h);
+}
+
+/** 平放的一圈方框（铜条、金线），外半边长 outer、内半边长 inner、厚 depth */
+function ringGeo(outer: number, inner: number, depth: number, r = 0) {
+  const s = new THREE.Shape();
+  square(s, outer, r);
+  const hole = new THREE.Path();
+  square(hole, inner, Math.max(0, r - (outer - inner)));
+  s.holes.push(hole);
+  const g = new THREE.ExtrudeGeometry(s, { depth, bevelEnabled: false, curveSegments: 6 });
+  g.rotateX(-Math.PI / 2);
+  return g;
+}
+
+/**
+ * 一条木框：俯视是梯形，两头切 45° 和相邻的木框斜接；顶上的棱倒成圆角。
+ * 做在远端（-z 那边），另外三条绕 y 轴转过去。贴图 u 沿木框长边，木纹顺着走。
+ */
+function railGeo() {
+  const s = new THREE.Shape();
+  s.moveTo(-FELT, 0);
+  s.lineTo(FELT, 0);
+  s.lineTo(FELT + RAIL_W, RAIL_W);
+  s.lineTo(-FELT - RAIL_W, RAIL_W);
+  s.closePath();
+  const bevel = 0.32;
+  const g = new THREE.ExtrudeGeometry(s, {
+    depth: RAIL_H + RAIL_DOWN - 2 * bevel,
+    bevelEnabled: true,
+    bevelThickness: bevel,
+    bevelSize: bevel,
+    bevelOffset: -bevel,
+    bevelSegments: 8,
+  });
+  // 挤出方向转成朝上，形状的 y（朝外）转成 -z
+  g.rotateX(-Math.PI / 2);
+  g.translate(0, -RAIL_DOWN + bevel, -FELT);
+  return g;
+}
+
+function loadTex(name: string, color: boolean, repeat: number, aniso: number) {
+  return new THREE.TextureLoader().loadAsync(`${MEDIA}textures/${name}`).then(t => {
+    if (color) t.colorSpace = THREE.SRGBColorSpace;
+    t.wrapS = t.wrapT = THREE.RepeatWrapping;
+    t.repeat.set(repeat, repeat);
+    t.anisotropy = aniso;
+    return t;
+  });
 }
 
 export class Room {
   readonly spot: THREE.SpotLight;
   /** 骰子要碰的东西（中控台、桌边） */
   readonly colliders: Box[] = [];
+  /** 环境贴图和材质贴图都加载好 */
+  readonly ready: Promise<void>;
   private ctx!: CanvasRenderingContext2D;
   private tex!: THREE.CanvasTexture;
   private key = '';
 
-  constructor(private scene: THREE.Scene, renderer: THREE.WebGLRenderer, aniso: number) {
+  constructor(private scene: THREE.Scene, aniso: number) {
     scene.background = new THREE.Color('#0b0806');
-    scene.fog = new THREE.Fog('#0b0806', 48, 95);
-    scene.environment = environment(renderer);
-    scene.environmentIntensity = 0.5;
+    scene.backgroundBlurriness = 0.4;
+    scene.backgroundIntensity = 0.22;
+    scene.environmentIntensity = 0.75;
+    // 转到窗户的亮光不会正好反射在靠近镜头的桌边上
+    scene.environmentRotation.set(0, 0.6, 0);
+    scene.backgroundRotation.set(0, 0.6, 0);
+    const env = new HDRLoader().loadAsync(`${MEDIA}hdri/wooden_lounge_1k.hdr`).then(t => {
+      t.mapping = THREE.EquirectangularReflectionMapping;
+      scene.environment = t;
+      scene.background = t;
+    });
 
-    const spot = new THREE.SpotLight('#ffe2bd', 2900, 0, 0.6, 0.78, 2);
+    const spot = new THREE.SpotLight('#fff0dc', 2300, 0, 0.62, 0.82, 2);
     spot.position.set(0, 33, 4);
     spot.target.position.set(0, 0, 0.5);
     spot.castShadow = true;
@@ -81,97 +137,94 @@ export class Room {
     spot.shadow.radius = 5;
     scene.add(spot, spot.target);
     this.spot = spot;
-    scene.add(new THREE.HemisphereLight('#fff2dd', '#1c5a42', 0.32));
-    const fill = new THREE.DirectionalLight('#ffe6c8', 0.42);
-    fill.position.set(0, 15, 27);
-    const rim = new THREE.DirectionalLight('#a9c6ff', 0.5);
-    rim.position.set(-7, 11, -25);
-    scene.add(fill, rim);
 
-    this.buildTable(aniso);
+    this.ready = Promise.all([env, this.buildTable(aniso)]).then(() => undefined);
     this.buildConsole(aniso);
   }
 
-  private buildTable(aniso: number) {
+  private async buildTable(aniso: number) {
     const sc = this.scene;
-    const f = feltMaps(aniso);
-    const felt = new THREE.Mesh(
-      new THREE.PlaneGeometry(FELT * 2, FELT * 2),
-      new THREE.MeshStandardMaterial({
-        map: f.map,
-        normalMap: f.normal,
-        normalScale: new THREE.Vector2(0.55, 0.55),
-        roughness: 0.9,
-      }),
-    );
+    const feltMat = new THREE.MeshPhysicalMaterial({
+      roughness: 1,
+      sheen: 0.6,
+      sheenRoughness: 0.55,
+      sheenColor: new THREE.Color('#4fae86'),
+    });
+    const felt = new THREE.Mesh(new THREE.PlaneGeometry(FELT * 2, FELT * 2), feltMat);
     felt.rotation.x = -Math.PI / 2;
     felt.receiveShadow = true;
     sc.add(felt);
 
-    const wood = new THREE.MeshStandardMaterial({ map: woodMap(aniso), roughness: 0.3 });
-    const RW = 1.6;
-    const len = (FELT + RW) * 2;
+    // 桌布上一圈金线，桌布和木框之间一道铜边，木框顶上嵌一条铜线
+    const brass = new THREE.MeshStandardMaterial({ color: '#c9a35f', metalness: 1, roughness: 0.3 });
+    const thread = new THREE.MeshStandardMaterial({ color: '#b48d4c', metalness: 0.65, roughness: 0.5 });
+    const line = new THREE.Mesh(ringGeo(FELT - 0.72, FELT - 0.79, 0.004), thread);
+    line.receiveShadow = true;
+    const lip = new THREE.Mesh(ringGeo(FELT + 0.02, FELT - 0.07, 0.05), brass);
+    lip.receiveShadow = true;
+    const inlay = new THREE.Mesh(ringGeo(FELT + RAIL_W / 2 + 0.04, FELT + RAIL_W / 2 - 0.04, 0.01), brass);
+    inlay.position.y = RAIL_H - 0.006;
+    sc.add(line, lip, inlay);
+
+    const wood = new THREE.MeshPhysicalMaterial({ roughness: 1, clearcoat: 0.6, clearcoatRoughness: 0.2 });
+    const rail = railGeo();
+    const len = (FELT + RAIL_W) * 2;
     for (let i = 0; i < 4; i++) {
-      const rail = new THREE.Mesh(new RoundedBoxGeometry(len, 1.1, RW, 5, 0.42), wood);
       const a = (i * Math.PI) / 2;
-      const d = FELT + RW / 2;
-      rail.position.set(Math.sin(a) * d, 0.3, Math.cos(a) * d);
-      rail.rotation.y = a;
-      rail.castShadow = true;
-      rail.receiveShadow = true;
-      sc.add(rail);
+      const m = new THREE.Mesh(rail, wood);
+      m.rotation.y = a;
+      m.castShadow = true;
+      m.receiveShadow = true;
+      sc.add(m);
+      const d = FELT + RAIL_W / 2;
       this.colliders.push({
-        pos: new THREE.Vector3(Math.sin(a) * (d + 0.5), 2, Math.cos(a) * (d + 0.5)),
-        half: i % 2 ? new THREE.Vector3(RW / 2 + 0.5, 3, len / 2) : new THREE.Vector3(len / 2, 3, RW / 2 + 0.5),
+        pos: new THREE.Vector3(-Math.sin(a) * (d + 0.5), 2, -Math.cos(a) * (d + 0.5)),
+        half: i % 2 ? new THREE.Vector3(RAIL_W / 2 + 0.5, 3, len / 2) : new THREE.Vector3(len / 2, 3, RAIL_W / 2 + 0.5),
       });
     }
-    // 桌裙和地板
-    const apron = new THREE.Mesh(new THREE.BoxGeometry(len, 2.6, len), wood);
-    apron.position.y = -1.5;
-    apron.receiveShadow = true;
-    sc.add(apron);
-    const floor = new THREE.Mesh(
-      new THREE.PlaneGeometry(300, 300),
-      new THREE.MeshStandardMaterial({ color: '#1d140d', roughness: 0.75 }),
+    // 桌裙
+    const apron = new THREE.Mesh(
+      new THREE.BoxGeometry(len - 0.6, 2.4, len - 0.6),
+      new THREE.MeshStandardMaterial({ color: '#2a150c', roughness: 0.45 }),
     );
-    floor.rotation.x = -Math.PI / 2;
-    floor.position.y = -9;
-    floor.receiveShadow = true;
-    sc.add(floor);
+    apron.position.y = -RAIL_DOWN - 1.2 + 0.05;
+    sc.add(apron);
+
+    const [fc, fn, fr, wc, wn, wr] = await Promise.all([
+      loadTex('felt_color_1k.jpg', true, 4, aniso),
+      loadTex('felt_normal_1k.jpg', false, 4, aniso),
+      loadTex('felt_rough_1k.jpg', false, 4, aniso),
+      loadTex('wood_color_1k.jpg', true, 0.09, aniso),
+      loadTex('wood_normal_1k.jpg', false, 0.09, aniso),
+      loadTex('wood_rough_1k.jpg', false, 0.09, aniso),
+    ]);
+    Object.assign(feltMat, { map: fc, normalMap: fn, roughnessMap: fr });
+    feltMat.normalScale.set(0.9, 0.9);
+    Object.assign(wood, { map: wc, normalMap: wn, roughnessMap: wr });
+    feltMat.needsUpdate = true;
+    wood.needsUpdate = true;
   }
 
   private buildConsole(aniso: number) {
     const box = new THREE.Mesh(
       new RoundedBoxGeometry(CONSOLE, CONSOLE_H * 2, CONSOLE, 5, 0.26),
-      new THREE.MeshStandardMaterial({ color: '#0a0c0b', roughness: 0.16, metalness: 0.2 }),
+      new THREE.MeshPhysicalMaterial({ color: '#0a0b0b', roughness: 0.3, metalness: 0.1, clearcoat: 1, clearcoatRoughness: 0.04 }),
     );
     box.castShadow = true;
     box.receiveShadow = true;
     this.colliders.push({ pos: new THREE.Vector3(0, CONSOLE_H, 0), half: new THREE.Vector3(CONSOLE / 2, CONSOLE_H, CONSOLE / 2) });
 
-    // 金色包边
+    // 铜包边
     const outer = CONSOLE - 0.36;
     const inner = CONSOLE - 0.62;
-    const rr = (s: THREE.Shape | THREE.Path, w: number, r: number) => {
-      const h = w / 2;
-      s.moveTo(-h + r, -h);
-      s.lineTo(h - r, -h);
-      s.quadraticCurveTo(h, -h, h, -h + r);
-      s.lineTo(h, h - r);
-      s.quadraticCurveTo(h, h, h - r, h);
-      s.lineTo(-h + r, h);
-      s.quadraticCurveTo(-h, h, -h, h - r);
-      s.lineTo(-h, -h + r);
-      s.quadraticCurveTo(-h, -h, -h + r, -h);
-    };
     const shape = new THREE.Shape();
-    rr(shape, outer, 0.3);
+    square(shape, outer / 2, 0.3);
     const hole = new THREE.Path();
-    rr(hole, inner, 0.2);
+    square(hole, inner / 2, 0.2);
     shape.holes.push(hole);
     const trim = new THREE.Mesh(
       new THREE.ExtrudeGeometry(shape, { depth: 0.05, bevelEnabled: true, bevelThickness: 0.02, bevelSize: 0.02, bevelSegments: 2 }),
-      new THREE.MeshStandardMaterial({ color: '#b38c48', metalness: 1, roughness: 0.42 }),
+      new THREE.MeshStandardMaterial({ color: '#c9a35f', metalness: 1, roughness: 0.3 }),
     );
     trim.rotation.x = -Math.PI / 2;
     trim.position.y = CONSOLE_H + 0.005;

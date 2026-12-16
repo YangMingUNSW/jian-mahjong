@@ -2,10 +2,10 @@ import * as THREE from 'three';
 import type { Game, Seat } from '../engine/game';
 import { kindOf, TileId } from '../engine/tiles';
 import { Dice } from './dice3d';
-import { Fx } from './fx3d';
 import { Post } from './post3d';
 import { Box, CONSOLE_H, Room } from './scene3d';
 import { sfx } from './sound';
+import { Vfx } from './vfx3d';
 import { TD, TH, TileKit, TW } from './tiles3d';
 
 // 3D 牌桌。136 张牌各是一个常驻的 3D 物体；每次 sync 按对局状态算出每张牌该在哪
@@ -52,8 +52,12 @@ interface Target extends Pose {
   /** 在牌墙里：换墩时直接挪过去（背面都一样，看不出来），不用飞 */
   wall?: boolean;
   slot?: number;
+  /** 胡牌摊牌：立着的牌往桌子中间推倒 */
+  fall?: boolean;
 }
-interface Tween { from: Pose; to: Pose; t0: number; dur: number; arc: number; wait: boolean }
+/** 推倒：绕倒下那一侧的底边转；布局给的终点和纯转出来的位置差一点，边倒边挪过去 */
+interface Fall { pivot: THREE.Vector3; axis: THREE.Vector3; corr: THREE.Vector3 }
+interface Tween { from: Pose; to: Pose; t0: number; dur: number; arc: number; wait: boolean; land: boolean; fall: Fall | null; hit: boolean }
 interface Tile {
   id: TileId;
   root: THREE.Group;
@@ -93,6 +97,24 @@ export interface SyncOpts {
 
 const ease = (k: number) => 1 - (1 - k) ** 3;
 const easeInOut = (k: number) => (k < 0.5 ? 4 * k ** 3 : 1 - (-2 * k + 2) ** 3 / 2);
+/** 推倒时转过的角度：先慢后快地倒下（k=0.72 砸到桌面），再弹两下停住 */
+const FALL_HIT = 0.72;
+function fallAngle(k: number) {
+  if (k < FALL_HIT) return (Math.PI / 2) * (k / FALL_HIT) ** 2.4;
+  const b = (k - FALL_HIT) / (1 - FALL_HIT);
+  return Math.PI / 2 - 0.2 * Math.abs(Math.sin(2 * Math.PI * b)) * (1 - b) ** 2;
+}
+function topple(from: Pose, to: Pose): Fall | null {
+  const dq = to.q.clone().multiply(from.q.clone().invert());
+  if (Math.abs(2 * Math.acos(Math.min(1, Math.abs(dq.w))) - Math.PI / 2) > 0.2) return null;
+  const dir = new THREE.Vector3(0, 1, 0).applyQuaternion(dq).setY(0); // 牌顶倒向哪边
+  if (dir.lengthSq() < 0.5) return null;
+  dir.normalize();
+  const axis = new THREE.Vector3(0, 1, 0).cross(dir).normalize();
+  const pivot = from.p.clone().setY(from.p.y - (TH / 2) * from.s).addScaledVector(dir, (TD / 2) * from.s);
+  const end = from.p.clone().sub(pivot).applyAxisAngle(axis, Math.PI / 2).add(pivot);
+  return { pivot, axis, corr: to.p.clone().sub(end) };
+}
 const pose = (p: THREE.Vector3, q: THREE.Quaternion, s: number): Pose => ({ p: p.clone(), q: q.clone(), s });
 const SPAWN = pose(new THREE.Vector3(0, 1.6, 0), Q_DOWN, 0.45);
 
@@ -113,7 +135,9 @@ export class Table3D {
   private room: Room;
   private post: Post;
   private kit: TileKit;
-  private fx = new Fx();
+  private fx: Vfx;
+  /** 灯和环境光的正常亮度，胡牌时压暗再恢复 */
+  private lightBase = { spot: 0, env: 0 };
   private dice = new Dice();
   private tiles: Tile[] = [];
   private marker: THREE.Group;
@@ -126,6 +150,7 @@ export class Table3D {
   private plan: Plan | null = null;
   private slotTile = new Map<number, TileId>();
   private revealed = false;
+  private loaded = false;
   private awake = 0;
   private last = 0;
   private camBase = new THREE.Vector3(0, 30.15, 24.83);
@@ -151,7 +176,9 @@ export class Table3D {
     const aniso = r.capabilities.getMaxAnisotropy();
 
     const sc = this.scene;
-    this.room = new Room(sc, r, aniso);
+    this.room = new Room(sc, aniso);
+    this.lightBase = { spot: this.room.spot.intensity, env: sc.environmentIntensity };
+    this.fx = new Vfx(sc);
     sc.add(this.fx.root, this.dice.root);
     this.dice.onHit = () => sfx('clack');
 
@@ -163,7 +190,11 @@ export class Table3D {
       sc.add(root);
       this.tiles.push({ id, root, body, badge, cur: pose(SPAWN.p, SPAWN.q, 1), tgt: null, tw: null, wall: false });
     }
-    this.ready = this.kit.ready.then(() => this.warmup());
+    this.ready = Promise.all([this.kit.ready, this.room.ready])
+      .catch(err => console.error('素材加载失败，先用没有贴图的样子画', err))
+      .then(() => this.warmup()).then(() => {
+      this.loaded = true;
+    });
 
     // 最后打出的那张牌上面一个上下浮动的金色箭头
     this.marker = new THREE.Group();
@@ -213,9 +244,7 @@ export class Table3D {
       t.badge.visible = i % 3 === 1;
     });
     extra.add(this.dice.sample());
-    this.fx.ring(new THREE.Vector3(), '#ffffff', { size: 1, dur: 1 });
-    this.fx.beam(new THREE.Vector3(), '#ffffff', { height: 1, radius: 1, dur: 1 });
-    this.fx.burst(new THREE.Vector3(), { n: 1, color: '#ffffff', speed: 0, life: 0.05 });
+    this.fx.warm();
     this.marker.visible = true;
     this.scene.add(extra);
     try {
@@ -225,6 +254,7 @@ export class Table3D {
       // 编译失败也照样能画，只是第一次会卡
     }
     this.scene.remove(extra);
+    this.fx.warmDone();
     this.marker.visible = false;
     for (const t of this.tiles) {
       t.root.visible = false;
@@ -349,6 +379,8 @@ export class Table3D {
         if (flat) {
           tg = this.put(pos, xx, TD / 2, hz, Q_FLAT);
           tg.delay = i * 0.045;
+          tg.fall = true;
+          tg.dur = 430;
         } else {
           const lift = me && t === o.selected ? 0.6 : me && this.picking && t === this.hover ? 0.18 : 0;
           tg = this.put(pos, xx, yStand + lift, hz, me ? Q_ME : Q_STAND, s);
@@ -525,7 +557,8 @@ export class Table3D {
     const d = from.p.distanceTo(to.p);
     const dur = to.dur ?? (spawn ? 460 : Math.min(520, 150 + d * 24));
     const arc = to.arc ?? (spawn ? 1.8 : d > 2.5 ? Math.min(2.6, 0.4 + d * 0.12) : 0);
-    t.tw = { from, to: pose(to.p, to.q, to.s), t0, dur, arc, wait: spawn };
+    const fall = to.fall && !spawn ? topple(from, to) : null;
+    t.tw = { from, to: pose(to.p, to.q, to.s), t0, dur, arc: fall ? 0 : arc, wait: spawn, land: !!to.river && !spawn, fall, hit: false };
     t.root.visible = !spawn || t0 <= performance.now();
   }
 
@@ -544,7 +577,8 @@ export class Table3D {
     busy = this.post.busy || busy;
     if (this.marker.visible) this.marker.position.y = this.markerY + Math.sin(now / 260) * 0.12;
     // 高画质一直画（精牌的金边在呼吸、颗粒在动）；省电模式只在有东西动的时候画
-    if (this.high || busy || now < this.awake) this.post.render(dt, now);
+    // 贴图没加载完之前不画，免得先按没有贴图的材质编译一遍着色器
+    if (this.loaded && (this.high || busy || now < this.awake)) this.post.render(dt, now);
   };
 
   wake(ms = 100) {
@@ -564,14 +598,94 @@ export class Table3D {
       t.root.visible = true;
       const k = Math.min(1, (now - tw.t0) / tw.dur);
       const e = ease(k);
-      t.cur.p.lerpVectors(tw.from.p, tw.to.p, e);
-      t.cur.p.y += tw.arc * Math.sin(Math.PI * Math.min(1, k * 1.1));
-      t.cur.q.slerpQuaternions(tw.from.q, tw.to.q, e);
+      if (tw.fall) {
+        const th = fallAngle(k);
+        const f = tw.fall;
+        t.cur.p.copy(tw.from.p).sub(f.pivot).applyAxisAngle(f.axis, th).add(f.pivot).addScaledVector(f.corr, e);
+        t.cur.q.slerpQuaternions(tw.from.q, tw.to.q, th / (Math.PI / 2));
+        if (!tw.hit && k >= FALL_HIT) {
+          tw.hit = true;
+          if (t.id % 2) sfx('clack');
+        }
+      } else {
+        t.cur.p.lerpVectors(tw.from.p, tw.to.p, e);
+        t.cur.p.y += tw.arc * Math.sin(Math.PI * Math.min(1, k * 1.1));
+        t.cur.q.slerpQuaternions(tw.from.q, tw.to.q, e);
+      }
       t.cur.s = tw.from.s + (tw.to.s - tw.from.s) * e;
       this.apply(t);
-      if (k >= 1) t.tw = null;
+      if (k >= 1) {
+        t.tw = null;
+        if (tw.land) this.land(t);
+      }
     }
     return busy;
+  }
+
+  /** 打出的牌落进牌河：拍一声、扬起一点灰、晃一下再停稳 */
+  private land(t: Tile) {
+    sfx('tile');
+    this.fx.dust(t.cur.p, 4);
+    const axis = new THREE.Vector3(Math.random() - 0.5, 0, Math.random() - 0.5).normalize();
+    const q = new THREE.Quaternion();
+    this.anims.push({
+      t0: performance.now(),
+      dur: 340,
+      step: k => {
+        const a = 0.06 * Math.exp(-k * 4.5) * Math.sin(k * Math.PI * 3.2);
+        q.setFromAxisAngle(axis, a);
+        t.root.quaternion.copy(t.cur.q).premultiply(q);
+        t.root.position.y = t.cur.p.y + Math.abs(a) * 0.5;
+      },
+      done: () => this.apply(t),
+    });
+    this.wake(1300);
+  }
+
+  /** 冲击波扫过：附近的牌按离中心的远近依次被震起来一点，歪一下再落回原位 */
+  private hop(at: THREE.Vector3, radius: number, height: number, speed = 12) {
+    const now = performance.now();
+    for (const t of this.tiles) {
+      if (!t.root.visible || !t.tgt) continue;
+      const d = Math.hypot(t.cur.p.x - at.x, t.cur.p.z - at.z);
+      if (d > radius || d < 0.2) continue;
+      const f = (1 - d / radius) ** 1.5;
+      // 随机量按位置取，叠在一起的两张牌墙一起动，不会互相穿过去
+      const r = Math.abs(Math.sin(Math.round(t.cur.p.x * 4) * 12.9898 + Math.round(t.cur.p.z * 4) * 78.233) * 43758.5453) % 1;
+      const h = height * f * (0.8 + r * 0.4);
+      const axis = new THREE.Vector3(t.cur.p.z - at.z, 0, at.x - t.cur.p.x).normalize();
+      const tilt = 0.22 * f;
+      const q = new THREE.Quaternion();
+      const v = new THREE.Vector3();
+      this.anims.push({
+        t0: now + (d / speed) * 1000,
+        dur: 520,
+        step: k => {
+          // 一次抛起落下，再在桌面上小弹一下；绕牌底（叠着的就是整摞的底）歪过去
+          const y = k < 0.7 ? 4 * (k / 0.7) * (1 - k / 0.7) : 0.18 * Math.sin(Math.PI * (k - 0.7) / 0.3);
+          q.setFromAxisAngle(axis, tilt * Math.sin(Math.PI * Math.min(1, k / 0.7)));
+          v.set(0, t.cur.p.y, 0).applyQuaternion(q);
+          t.root.position.set(t.cur.p.x + v.x, v.y + h * y, t.cur.p.z + v.z);
+          t.root.quaternion.copy(t.cur.q).premultiply(q);
+        },
+        done: () => this.apply(t),
+      });
+    }
+    this.wake(1600);
+  }
+
+  /** 把灯和环境光压暗一会儿（胡牌时让特效更显眼），再慢慢恢复 */
+  private dim(to: number, dur: number) {
+    const set = (f: number) => {
+      this.room.spot.intensity = this.lightBase.spot * f;
+      this.scene.environmentIntensity = this.lightBase.env * f;
+    };
+    this.anims.push({
+      t0: performance.now(),
+      dur,
+      step: k => set(k < 0.12 ? 1 - (1 - to) * (k / 0.12) : k < 0.65 ? to : to + (1 - to) * ((k - 0.65) / 0.35)),
+      done: () => set(1),
+    });
   }
 
   private stepAnims(now: number) {
@@ -654,7 +768,6 @@ export class Table3D {
     this.camera.fov = aspect < ref ? THREE.MathUtils.radToDeg(2 * Math.atan(Math.tan(half) / aspect)) : base;
     this.camera.aspect = aspect;
     this.camera.updateProjectionMatrix();
-    this.fx.setScale((h * pr) / (2 * Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2))));
     this.wake(150);
   }
 
@@ -663,6 +776,7 @@ export class Table3D {
     localStorage.setItem(QUALITY_KEY, high ? 'high' : 'low');
     this.room.spot.castShadow = high;
     this.post.setQuality(high);
+    this.fx.setAmbient(high);
     this.resize();
   }
 
@@ -757,7 +871,8 @@ export class Table3D {
       }
       if (lastOne) {
         const at = this.tilePos(ids[0]);
-        this.fx.ring(at.setY(0.05), '#ffd36b', { size: 2.2, dur: 600 });
+        this.fx.shock(at, '#ffd36b', 2.8, 650);
+        this.fx.glints(at.setY(TD * 2 + 0.3), 5);
       }
       await new Promise(r => setTimeout(r, lastOne ? 450 : 150));
     }
@@ -771,10 +886,11 @@ export class Table3D {
     this.wake(600);
   }
 
-  /** 胡牌：镜头推向这一家，停一会再回来 */
-  focus(pos: number) {
-    const center = new THREE.Vector3(0, 0, (pos === 0 ? ME_Z : HAND_Z) - 1.5).applyQuaternion(SEAT_Q[pos]);
-    void this.camMove(center.clone().sub(this.camBase).multiplyScalar(0.34), center.clone().sub(this.lookBase).multiplyScalar(0.72), 420)
+  /** 胡牌：镜头保持原来的角度推到胡的那张牌上，牌在画面正中，停一会再回来 */
+  focus(at: THREE.Vector3) {
+    const look = at.clone().setY(0).multiplyScalar(0.8); // 往桌子中间偏一点，画面下半截不全是桌框
+    const cam = look.clone().add(this.camBase.clone().sub(this.lookBase).multiplyScalar(0.55));
+    void this.camMove(cam.sub(this.camBase), look.sub(this.lookBase), 480)
       .then(() => new Promise(r => setTimeout(r, 1500)))
       .then(() => this.camHome(900));
   }
@@ -801,59 +917,76 @@ export class Table3D {
 
   fxFlip(tile: TileId, big: boolean) {
     const at = this.tilePos(tile);
-    this.fx.ring(at, '#ffd36b', { size: big ? 4.5 : 3, dur: 800 });
-    this.fx.burst(at, { n: big ? 180 : 90, color: '#ffd36b', speed: big ? 7 : 5, up: 0.3, life: 1.1, size: 0.24 });
+    this.fx.flash(at, '#ffd38a', big ? 70 : 35, 1100);
+    this.fx.shock(at, '#ffcf6a', big ? 6.5 : 4.2, 850);
+    this.fx.sparks(at.clone().setY(at.y + 0.3), '#ffd590', big ? 170 : 80, [2.5, big ? 9 : 6]);
+    this.fx.embers(at, '#ffb453', big ? 60 : 26);
+    this.fx.glints(at.clone().setY(at.y + 0.6), big ? 10 : 5);
     if (big) {
-      this.fx.beam(at, '#ffcf5a', { height: 6, radius: 0.9, dur: 1300 });
+      this.fx.pillar(at, '#ffcf6a', 9, 0.8, 1600);
+      this.hop(at, 5, 0.35, 9);
       const [x, y] = this.screenUv(at);
       this.post.wave(x, y, 800);
     }
-    this.wake(1500);
+    this.wake(2600);
   }
 
   sparkleJing(g: Game, human: Seat) {
     g.players[human].hand.filter(t => g.isWild(t)).forEach((t, i) => {
       setTimeout(() => {
         const at = this.tilePos(t);
-        at.y += 0.4;
-        this.fx.burst(at, { n: 30, color: kindOf(t) === g.jing[0] ? '#ffd36b' : '#ffb347', speed: 3.2, up: 0.2, life: 0.9, size: 0.2, gravity: 2 });
-        this.wake(1000);
-      }, i * 90);
+        at.y += 0.5;
+        const z = kindOf(t) === g.jing[0];
+        this.fx.glints(at, 4, z ? '#ffe9a8' : '#ffd49a');
+        this.fx.embers(at, z ? '#ffc65a' : '#ff9e45', 10, 2);
+        this.wake(1600);
+      }, i * 110);
     });
   }
 
   fxBo(tile: TileId) {
     const at = this.tilePos(tile);
-    this.fx.ring(at, '#ffcf5a', { size: 3.2, dur: 700 });
-    this.fx.beam(at, '#ffcf5a', { height: 4.5, radius: 0.7, dur: 1000 });
-    this.fx.burst(at, { n: 90, color: '#ffd36b', speed: 5.5, up: 0.4, life: 1, size: 0.22 });
-    this.wake(1200);
+    this.fx.flash(at, '#ffcf80', 50, 1100);
+    this.fx.pillar(at, '#ffc95a', 7.5, 0.65, 1400);
+    this.fx.shock(at, '#ffcf6a', 4.4, 800);
+    this.fx.sparks(at.clone().setY(0.4), '#ffd590', 110, [3, 8]);
+    this.fx.embers(at, '#ffb453', 40);
+    this.wake(2600);
   }
 
   fxMeld(tiles: TileId[], color: string) {
     const at = new THREE.Vector3();
     for (const t of tiles) at.add(this.tilePos(t));
     at.divideScalar(tiles.length);
-    this.fx.ring(at, color, { size: 3.4, dur: 650 });
-    this.fx.burst(at, { n: 70, color, speed: 5, up: 0.35, life: 0.9, size: 0.2 });
+    this.fx.flash(at, color, 28, 750);
+    this.fx.shock(at, color, 4.6, 700);
+    this.fx.sparks(at.clone().setY(0.35), color, 70, [2.5, 7], 2.6);
+    this.fx.dust(at, 9);
     this.shake(0.25);
-    this.wake(1000);
+    this.wake(2000);
   }
 
-  fxHu(pos: number, tile: TileId) {
+  fxHu(tile: TileId) {
     const at = this.tilePos(tile);
-    this.focus(pos);
+    this.focus(at);
+    this.dim(0.4, 2800);
     setTimeout(() => {
       const [x, y] = this.screenUv(at);
       this.post.wave(x, y, 1000);
       this.post.aberrate();
-      this.fx.ring(at, '#ffcf5a', { size: 6.5, dur: 1000 });
-      this.fx.ring(at, '#ff7a3c', { size: 4, dur: 800, delay: 140 });
-      this.fx.beam(at, '#ffd36b', { height: 7, radius: 0.7, dur: 1400 });
-      this.fx.burst(at, { n: 260, color: '#ffd36b', speed: 10, up: 0.15, life: 1.5, size: 0.3 });
-      this.fx.burst(at, { n: 120, color: '#ff8a4c', speed: 7, up: 0.35, life: 1.2, size: 0.26 });
+      this.fx.flash(at, '#fff0d0', 140, 1700);
+      this.fx.flash(at, '#ff9a4a', 60, 2300, 120);
+      this.fx.shock(at, '#ffd77a', 10, 1050);
+      this.fx.shock(at, '#ff8a4a', 6.5, 950, 140);
+      this.fx.pillar(at, '#ffd36b', 13, 0.8, 2000);
+      this.fx.sparks(at.clone().setY(0.5), '#fff1c4', 230, [4, 13], 3.6);
+      this.fx.sparks(at.clone().setY(0.5), '#ff9a4a', 120, [3, 9], 3);
+      this.fx.embers(at, '#ffbe5a', 90, 2.6);
+      this.fx.glints(at.clone().setY(1), 14);
+      this.hop(at, 9, 0.7);
       this.shake(0.9);
     }, 260);
-    this.wake(2800);
+    this.wake(3800);
   }
+
 }
