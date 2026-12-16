@@ -48,7 +48,6 @@ async function show(events: GameEvent[]) {
   for (const e of events) {
     switch (e.type) {
       case 'discard':
-        setTimeout(() => sfx('tile'), 230);
         if (e.bo) {
           view.callout(e.seat, '博精', 'bo');
           sfx('bo');
@@ -72,7 +71,7 @@ async function show(events: GameEvent[]) {
       }
       case 'hu':
         view.callout(e.seat, e.zimo ? '自摸' : e.qiangGang ? '抢杠' : '胡', 'hu');
-        view.fxHu(e.seat, e.tile);
+        view.fxHu(e.tile);
         sfx('hu');
         // 镜头推到胡牌那家时就摊牌，特写里能看到胡的那手牌
         setTimeout(() => {

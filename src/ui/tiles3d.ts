@@ -2,9 +2,9 @@ import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { KINDS } from '../engine/tiles';
-import { badgeTexture, faceMaps, IVORY } from './textures3d';
+import { badgeTexture, faceMaps, IVORY, smudgeMap } from './textures3d';
 
-// 牌的模型和材质：象牙白 + 翠绿两层、亮面清漆、牌面刻字有凹凸；精牌边缘发金光。
+// 牌的模型和材质：象牙白 + 翠绿两层、亮面清漆（带细微污渍）、牌面刻字有凹凸；精牌边缘发金光。
 
 export const TW = 1;
 export const TH = 1.36;
@@ -63,11 +63,13 @@ export class TileKit {
   readonly ready: Promise<void>;
 
   constructor(aniso: number) {
+    const smudge = smudgeMap();
     this.matBody = new THREE.MeshPhysicalMaterial({
       vertexColors: true,
-      roughness: 0.34,
+      roughness: 0.32,
       clearcoat: 1,
-      clearcoatRoughness: 0.09,
+      clearcoatRoughness: 1,
+      clearcoatRoughnessMap: smudge,
     });
     this.matJing = withRim(this.matBody, '#ffb43a', 2.6, this.time, 0.25);
     this.matJing.emissive = new THREE.Color('#ff9d1f');
@@ -78,11 +80,11 @@ export class TileKit {
     for (let k = 0; k < KINDS; k++) {
       this.faces.push(new THREE.MeshPhysicalMaterial({
         color: IVORY,
-        roughness: 0.34,
+        roughness: 0.32,
         clearcoat: 1,
-        clearcoatRoughness: 0.09,
-        normalScale: new THREE.Vector2(0.9, 0.9),
-        clearcoatNormalScale: new THREE.Vector2(0.5, 0.5),
+        clearcoatRoughness: 0.07,
+        normalScale: new THREE.Vector2(1, 1),
+        clearcoatNormalScale: new THREE.Vector2(0.6, 0.6),
       }));
     }
     this.ready = faceMaps(aniso).then(maps => {
@@ -92,6 +94,8 @@ export class TileKit {
         f.map = m.map;
         f.normalMap = m.normal;
         f.clearcoatNormalMap = m.normal;
+        f.roughness = 1;
+        f.roughnessMap = m.rough;
         f.needsUpdate = true;
       });
     });

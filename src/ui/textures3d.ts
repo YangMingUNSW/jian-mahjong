@@ -2,7 +2,8 @@ import * as THREE from 'three';
 import { KINDS } from '../engine/tiles';
 import { faceSvg } from './tileface';
 
-// 3D 场景用到的贴图全部在这里用代码画：牌面和刻字的凹凸、绒布、木纹、骰子。
+// 代码生成的贴图：牌面（SVG 画上去再算刻字凹凸）、牌身清漆上的细微污渍、骰子、角标。
+// 桌布、木纹、环境光是外部素材，在 scene3d.ts 里加载。
 
 export const IVORY = '#f3ecdc';
 
@@ -71,24 +72,27 @@ function engraveHeight(src: HTMLCanvasElement, blur: number): Float32Array {
 }
 
 async function svgImage(svg: string, w: number, h: number): Promise<HTMLImageElement> {
+  let s = svg.includes('xmlns=') ? svg : svg.replace('<svg ', '<svg xmlns="http://www.w3.org/2000/svg" ');
+  s = s.replace('<svg ', `<svg width="${w}" height="${h}" preserveAspectRatio="xMidYMid meet" `);
   const img = new Image();
-  img.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(
-    svg.replace('<svg ', `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" preserveAspectRatio="xMidYMid meet" `),
-  )}`;
+  img.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(s)}`;
   await img.decode();
   return img;
 }
 
-export interface FaceMaps { map: THREE.Texture; normal: THREE.Texture }
+export interface FaceMaps { map: THREE.Texture; normal: THREE.Texture; rough: THREE.Texture }
 
-/** 34 种牌面：象牙底色 + 图案，另配一张"刻进去"的法线图 */
+/** 34 种牌面：象牙底色 + 图案，另配"刻进去"的法线图和粗糙度图（字比牌面略哑） */
 export async function faceMaps(aniso: number): Promise<FaceMaps[]> {
-  const W = 384;
-  const H = 540;
+  // 贴图只盖牌面平的那块（宽 0.84、高 1.2），SVG 的 300×400 对应整张牌（1 × 1.36），所以画得比画布大一圈
+  const W = 512;
+  const H = 720;
+  const SW = 605;
+  const SH = 807;
   return Promise.all(Array.from({ length: KINDS }, async (_, k) => {
-    const img = await svgImage(faceSvg(k), W, H);
+    const img = await svgImage(faceSvg(k), SW, SH);
     const [ink, ix] = canvas(W, H);
-    ix.drawImage(img, 0, 0, W, H);
+    ix.drawImage(img, (W - SW) / 2, (H - SH) / 2, SW, SH);
     const [c, x] = canvas(W, H);
     x.fillStyle = IVORY;
     x.fillRect(0, 0, W, H);
@@ -100,9 +104,54 @@ export async function faceMaps(aniso: number): Promise<FaceMaps[]> {
     x.globalAlpha = 1;
     x.drawImage(ink, 0, 0);
     const map = colorTex(c, aniso);
-    const normal = dataTex(normalMap(engraveHeight(ink, 2.2), W, H, 2.6, false), aniso);
-    return { map, normal };
+    const normal = dataTex(normalMap(engraveHeight(ink, 2.4), W, H, 3.2, false), aniso);
+    const [rc, rx] = canvas(W, H);
+    rx.fillStyle = '#000';
+    rx.fillRect(0, 0, W, H);
+    rx.filter = 'blur(1px)';
+    rx.drawImage(ink, 0, 0);
+    const d = rx.getImageData(0, 0, W, H);
+    for (let i = 0; i < W * H; i++) {
+      const v = (0.3 + 0.28 * (d.data[i * 4 + 3] / 255)) * 255;
+      d.data.set([v, v, v, 255], i * 4);
+    }
+    rx.putImageData(d, 0, 0);
+    return { map, normal, rough: dataTex(rc, aniso) };
   }));
+}
+
+/** 牌身清漆上的细微污渍和擦痕：清漆粗糙度在 0.05～0.2 之间起伏，反光不再像塑料那么匀 */
+export function smudgeMap() {
+  const S = 512;
+  const a = valueNoise(S, S, 64, 3);
+  const b = valueNoise(S, S, 13, 9);
+  const [c, x] = canvas(S, S);
+  const img = x.createImageData(S, S);
+  for (let i = 0; i < S * S; i++) {
+    const n = a[i] * 0.65 + b[i] * 0.35;
+    const v = (0.05 + 0.15 * Math.pow(n, 2.2)) * 255;
+    img.data.set([v, v, v, 255], i * 4);
+  }
+  x.putImageData(img, 0, 0);
+  // 几道很淡的擦痕
+  let s = 21;
+  const rnd = () => ((s = (s * 1664525 + 1013904223) >>> 0) / 4294967296);
+  x.lineCap = 'round';
+  for (let i = 0; i < 40; i++) {
+    const px = rnd() * S;
+    const py = rnd() * S;
+    const ang = rnd() * Math.PI;
+    const l = 20 + rnd() * 80;
+    x.strokeStyle = `rgba(80,80,80,${0.25 + rnd() * 0.35})`;
+    x.lineWidth = 0.6 + rnd();
+    x.beginPath();
+    x.moveTo(px, py);
+    x.quadraticCurveTo(px + Math.cos(ang) * l * 0.5 + (rnd() - 0.5) * 12, py + Math.sin(ang) * l * 0.5, px + Math.cos(ang) * l, py + Math.sin(ang) * l);
+    x.stroke();
+  }
+  const t = dataTex(c, 4);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  return t;
 }
 
 export function badgeTexture(ch: string, color: string) {
@@ -150,121 +199,6 @@ function valueNoise(w: number, h: number, cell: number, seed: number): Float32Ar
     }
   }
   return out;
-}
-
-/** 绒布：底色（中间亮、四周暗、金线描边）和平铺的绒毛法线 */
-export function feltMaps(aniso: number) {
-  const S = 2048;
-  const [c, x] = canvas(S, S);
-  const g = x.createRadialGradient(S / 2, S / 2, 60, S / 2, S / 2, S * 0.74);
-  g.addColorStop(0, '#2c8a66');
-  g.addColorStop(0.6, '#1c6a4e');
-  g.addColorStop(1, '#0d3a2a');
-  x.fillStyle = g;
-  x.fillRect(0, 0, S, S);
-  const n = valueNoise(256, 256, 16, 7);
-  const [nc, nx] = canvas(256, 256);
-  const ni = nx.createImageData(256, 256);
-  for (let i = 0; i < n.length; i++) {
-    const v = n[i] * 255;
-    ni.data.set([v, v, v, 255], i * 4);
-  }
-  nx.putImageData(ni, 0, 0);
-  x.globalAlpha = 0.07;
-  x.globalCompositeOperation = 'overlay';
-  x.drawImage(nc, 0, 0, S, S);
-  x.globalCompositeOperation = 'source-over';
-  x.globalAlpha = 1;
-  // 金线双边框，四角各一个菱形
-  const line = (inset: number, w: number, a: number) => {
-    x.strokeStyle = `rgba(232,196,120,${a})`;
-    x.lineWidth = w;
-    x.strokeRect(inset, inset, S - inset * 2, S - inset * 2);
-  };
-  line(92, 7, 0.32);
-  line(116, 2.5, 0.22);
-  x.fillStyle = 'rgba(232,196,120,.3)';
-  for (const [px, py] of [[104, 104], [S - 104, 104], [104, S - 104], [S - 104, S - 104]]) {
-    x.beginPath();
-    x.moveTo(px, py - 22);
-    x.lineTo(px + 22, py);
-    x.lineTo(px, py + 22);
-    x.lineTo(px - 22, py);
-    x.closePath();
-    x.fill();
-  }
-  const map = colorTex(c, aniso);
-
-  // 绒毛：很多随机短线叠起来，模糊一下当高度
-  const F = 512;
-  const [, fx] = canvas(F, F);
-  fx.fillStyle = '#000';
-  fx.fillRect(0, 0, F, F);
-  fx.lineCap = 'round';
-  let s = 11;
-  const rnd = () => ((s = (s * 1664525 + 1013904223) >>> 0) / 4294967296);
-  for (let i = 0; i < 9000; i++) {
-    const px = rnd() * F;
-    const py = rnd() * F;
-    const a = rnd() * Math.PI * 2;
-    const l = 3 + rnd() * 9;
-    fx.strokeStyle = `rgba(255,255,255,${0.05 + rnd() * 0.12})`;
-    fx.lineWidth = 0.6 + rnd() * 0.8;
-    for (const ox of [-F, 0, F]) {
-      for (const oy of [-F, 0, F]) {
-        fx.beginPath();
-        fx.moveTo(px + ox, py + oy);
-        fx.lineTo(px + ox + Math.cos(a) * l, py + oy + Math.sin(a) * l);
-        fx.stroke();
-      }
-    }
-  }
-  const d = fx.getImageData(0, 0, F, F).data;
-  const h = new Float32Array(F * F);
-  for (let i = 0; i < h.length; i++) h[i] = d[i * 4] / 255;
-  const normal = dataTex(normalMap(h, F, F, 1.6, true), aniso);
-  normal.wrapS = normal.wrapT = THREE.RepeatWrapping;
-  normal.repeat.set(14, 14);
-  return { map, normal };
-}
-
-/** 红木木纹：沿长边方向的弯曲纹理 */
-export function woodMap(aniso: number) {
-  const W = 2048;
-  const H = 256;
-  const [c, x] = canvas(W, H);
-  x.fillStyle = '#4b2412';
-  x.fillRect(0, 0, W, H);
-  let s = 5;
-  const rnd = () => ((s = (s * 1664525 + 1013904223) >>> 0) / 4294967296);
-  for (let i = 0; i < 260; i++) {
-    const dark = rnd() < 0.6;
-    x.strokeStyle = dark ? `rgba(24,8,2,${0.12 + rnd() * 0.3})` : `rgba(150,82,44,${0.08 + rnd() * 0.2})`;
-    x.lineWidth = 0.5 + rnd() * 2.6;
-    const y0 = rnd() * H;
-    const f1 = 120 + rnd() * 260;
-    const f2 = 30 + rnd() * 60;
-    const a1 = 3 + rnd() * 7;
-    const ph = rnd() * 9;
-    x.beginPath();
-    for (let px = 0; px <= W; px += 8) {
-      x.lineTo(px, y0 + Math.sin(px / f1 + ph) * a1 + Math.sin(px / f2 + ph * 2) * 0.8);
-    }
-    x.stroke();
-  }
-  // 几个木疖
-  for (let i = 0; i < 5; i++) {
-    const px = rnd() * W;
-    const py = rnd() * H;
-    const g = x.createRadialGradient(px, py, 1, px, py, 18 + rnd() * 14);
-    g.addColorStop(0, 'rgba(20,6,2,.55)');
-    g.addColorStop(1, 'rgba(20,6,2,0)');
-    x.fillStyle = g;
-    x.beginPath();
-    x.ellipse(px, py, 40, 12, 0, 0, Math.PI * 2);
-    x.fill();
-  }
-  return colorTex(c, aniso);
 }
 
 const PIPS: number[][][] = [

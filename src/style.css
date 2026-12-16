@@ -162,26 +162,64 @@ html, body {
 
 .fx { position: absolute; inset: 0; pointer-events: none; }
 
+/* 喊字：毛笔字 + 后面一笔墨。字是金色渐变，扫光靠移动渐变的位置 */
 .callout {
   position: absolute;
-  font-family: KaiTi, STKaiti, "Kaiti SC", "Noto Serif SC", serif;
-  font-weight: 900;
-  font-size: 92px;
-  color: #fff3c4;
-  -webkit-text-stroke: 3px #8a2b00;
-  text-shadow: 0 0 20px rgba(255,190,60,.95), 0 5px 0 #5a1a00;
-  white-space: nowrap;
   pointer-events: none;
+  white-space: nowrap;
+  --ink: rgba(122,12,8,.9);
+  --g1: #fff8dc; --g2: #ffd873; --g3: #d9952c; --edge: rgba(60,14,0,.9); --glow: rgba(255,160,60,.8);
 }
-.callout.chi { color: #c8f7d4; -webkit-text-stroke-color: #145a2b; text-shadow: 0 0 20px rgba(80,220,120,.9), 0 5px 0 #0c3a1b; }
-.callout.peng { color: #d2e6ff; -webkit-text-stroke-color: #0d3f91; text-shadow: 0 0 20px rgba(90,160,255,.9), 0 5px 0 #08285c; }
-.callout.gang { color: #f0d6ff; -webkit-text-stroke-color: #4a148c; text-shadow: 0 0 20px rgba(190,110,255,.9), 0 5px 0 #2e0a5a; }
-.callout.hu { font-size: 150px; color: #ffe27a; -webkit-text-stroke: 4px #9e1010; text-shadow: 0 0 30px rgba(255,120,40,1), 0 7px 0 #5c0606; }
-.callout.bo { font-size: 50px; color: #ffe27a; -webkit-text-stroke: 2px #7a4f00; }
-.callout.small { font-size: 46px; -webkit-text-stroke-width: 2px; }
-.callout.gold { color: #ffe27a; }
+.callout .swipe {
+  position: absolute;
+  left: 50%;
+  top: 54%;
+  width: 190%;
+  height: 86%;
+  transform: translate(-50%, -50%) rotate(-5deg);
+  background: var(--ink);
+  -webkit-mask: var(--brush) center / 100% 100% no-repeat;
+  mask: var(--brush) center / 100% 100% no-repeat;
+}
+.callout .word { display: block; position: relative; }
+.callout b {
+  display: block;
+  font-family: "JM Brush", KaiTi, STKaiti, "Kaiti SC", serif;
+  font-weight: 400;
+  font-size: 110px;
+  line-height: 1.05;
+  padding: 0 .08em;
+  background: linear-gradient(100deg, var(--g2) 0%, var(--g1) 18%, var(--g2) 34%, var(--g3) 48%, #fffbe8 54%, var(--g3) 60%, var(--g2) 78%, var(--g1) 100%);
+  background-size: 260% 100%;
+  background-position: 100% 0;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  -webkit-text-stroke: 1.6px var(--edge);
+  filter: drop-shadow(0 0 16px var(--glow)) drop-shadow(0 5px 0 rgba(40,8,0,.85));
+}
+.callout.hu { --ink: rgba(150,14,10,.92); }
+.callout .rays {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 760px;
+  height: 760px;
+  border-radius: 50%;
+  background: repeating-conic-gradient(rgba(255,214,130,0) 0deg 5deg, rgba(255,214,130,.42) 7deg 9deg, rgba(255,214,130,0) 11deg 15deg);
+  -webkit-mask: radial-gradient(closest-side, #000 18%, rgba(0,0,0,.55) 45%, transparent 100%);
+  mask: radial-gradient(closest-side, #000 18%, rgba(0,0,0,.55) 45%, transparent 100%);
+  mix-blend-mode: screen;
+}
+.callout.hu b { font-size: 168px; }
+.callout.chi { --ink: rgba(10,74,40,.9); --g1: #f1fff4; --g2: #b9f5c9; --g3: #5fcf86; --edge: rgba(6,40,18,.9); --glow: rgba(90,230,140,.75); }
+.callout.peng { --ink: rgba(14,40,104,.9); --g1: #f1f6ff; --g2: #bcd6ff; --g3: #6a9fec; --edge: rgba(6,22,60,.9); --glow: rgba(110,170,255,.75); }
+.callout.gang { --ink: rgba(66,18,110,.9); --g1: #fbf3ff; --g2: #e2c4ff; --g3: #a96be6; --edge: rgba(36,8,60,.9); --glow: rgba(190,120,255,.75); }
+.callout.bo { --ink: rgba(110,62,4,.88); }
+.callout.bo b { font-size: 84px; }
+.callout.small b { font-size: 48px; -webkit-text-stroke-width: 1px; }
 
-.flash { position: absolute; inset: 0; background: radial-gradient(circle, #fff8d0, rgba(255,240,180,.2)); }
+.flash { position: absolute; inset: 0; background: radial-gradient(circle, rgba(255,236,190,.9), rgba(255,200,120,0) 70%); mix-blend-mode: screen; }
 
 .float { position: absolute; font-size: 28px; font-weight: 900; text-shadow: 0 2px 4px rgba(0,0,0,.8); }
 .float.up { color: #7dff9e; }
