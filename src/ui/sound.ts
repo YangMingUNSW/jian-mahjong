@@ -44,7 +44,7 @@ function tone(a: AudioContext, at: number, dur: number, freq: number, gain: numb
   o.stop(at + dur + 0.02);
 }
 
-export type Sfx = 'tile' | 'draw' | 'call' | 'hu' | 'flip' | 'dice' | 'bo';
+export type Sfx = 'tile' | 'draw' | 'call' | 'hu' | 'flip' | 'dice' | 'bo' | 'clack' | 'rise';
 
 export function sfx(name: Sfx) {
   if (muted || !ctx) return;
@@ -74,6 +74,15 @@ export function sfx(name: Sfx) {
       break;
     case 'dice':
       for (let i = 0; i < 6; i++) noise(a, t + i * 0.07 + Math.random() * 0.03, 0.03, 2800, 0.5);
+      break;
+    case 'clack':
+      noise(a, t, 0.03, 3000 + Math.random() * 800, 0.45);
+      tone(a, t, 0.05, 380 + Math.random() * 120, 0.07);
+      break;
+    case 'rise':
+      noise(a, t, 0.9, 320, 0.5, 'lowpass');
+      tone(a, t, 0.8, 70, 0.12);
+      for (let i = 0; i < 10; i++) noise(a, t + 0.15 + i * 0.06 + Math.random() * 0.03, 0.025, 2600, 0.18);
       break;
   }
 }

@@ -62,7 +62,9 @@ export class Fx {
   private next = 0;
   private wasLive = false;
   private items: Item[] = [];
-  private ringGeo = new THREE.RingGeometry(0.82, 1, 72);
+  private ringGeo = new THREE.PlaneGeometry(2, 2);
+  private ringTex: THREE.Texture;
+  private pool: { ring: THREE.MeshBasicMaterial[]; beam: THREE.MeshBasicMaterial[] } = { ring: [], beam: [] };
   private beamGeo = new THREE.CylinderGeometry(1, 1, 1, 40, 1, true).translate(0, 0.5, 0);
   private beamTex: THREE.Texture;
 
@@ -97,6 +99,20 @@ export class Fx {
     x.fillStyle = gr;
     x.fillRect(0, 0, 4, 256);
     this.beamTex = new THREE.CanvasTexture(c);
+
+    // 光环：中间透明、外圈一道柔和的亮边
+    const rc = document.createElement('canvas');
+    rc.width = rc.height = 256;
+    const rx = rc.getContext('2d')!;
+    const rg = rx.createRadialGradient(128, 128, 0, 128, 128, 128);
+    rg.addColorStop(0, 'rgba(255,255,255,0)');
+    rg.addColorStop(0.62, 'rgba(255,255,255,0.04)');
+    rg.addColorStop(0.86, 'rgba(255,255,255,0.75)');
+    rg.addColorStop(0.93, 'rgba(255,255,255,1)');
+    rg.addColorStop(1, 'rgba(255,255,255,0)');
+    rx.fillStyle = rg;
+    rx.fillRect(0, 0, 256, 256);
+    this.ringTex = new THREE.CanvasTexture(rc);
   }
 
   setScale(s: number) {
@@ -134,39 +150,42 @@ export class Fx {
   }
 
   private add(obj: THREE.Mesh, dur: number, delay: number, step: (k: number) => void) {
+    obj.renderOrder = 9;
     obj.visible = false;
     this.root.add(obj);
     this.items.push({ t0: performance.now() + delay, dur, obj, step });
   }
 
-  private glowMat(color: string, map?: THREE.Texture) {
-    return new THREE.MeshBasicMaterial({
-      color: new THREE.Color(color).multiplyScalar(2.4),
-      map: map ?? null,
+  private glowMat(kind: 'ring' | 'beam', color: string) {
+    const m = this.pool[kind].pop() ?? new THREE.MeshBasicMaterial({
+      map: kind === 'ring' ? this.ringTex : this.beamTex,
       transparent: true,
-      opacity: 0,
       depthWrite: false,
       blending: THREE.AdditiveBlending,
       side: THREE.DoubleSide,
     });
+    m.color.set(color).multiplyScalar(2.4);
+    m.opacity = 0;
+    m.userData.kind = kind;
+    return m;
   }
 
   /** 桌面上向外扩散的光环 */
   ring(at: THREE.Vector3, color: string, o: { size?: number; dur?: number; delay?: number } = {}) {
-    const mat = this.glowMat(color);
+    const mat = this.glowMat('ring', color);
     const m = new THREE.Mesh(this.ringGeo, mat);
     m.rotation.x = -Math.PI / 2;
     m.position.set(at.x, 0.06, at.z);
     const size = o.size ?? 4;
     this.add(m, o.dur ?? 750, o.delay ?? 0, k => {
-      m.scale.setScalar(0.25 + easeOut(k) * size);
+      m.scale.setScalar((0.25 + easeOut(k) * size) * 1.08);
       mat.opacity = (1 - k) ** 1.4;
     });
   }
 
   /** 从桌面升起的光柱 */
   beam(at: THREE.Vector3, color: string, o: { height?: number; radius?: number; dur?: number; delay?: number } = {}) {
-    const mat = this.glowMat(color, this.beamTex);
+    const mat = this.glowMat('beam', color);
     const m = new THREE.Mesh(this.beamGeo, mat);
     m.position.set(at.x, 0.04, at.z);
     const h = o.height ?? 7;
@@ -216,7 +235,8 @@ export class Fx {
       it.step(k);
       if (k >= 1) {
         this.root.remove(it.obj);
-        (it.obj.material as THREE.Material).dispose();
+        const mat = it.obj.material as THREE.MeshBasicMaterial;
+        this.pool[mat.userData.kind as 'ring' | 'beam'].push(mat);
         this.items.splice(this.items.indexOf(it), 1);
       }
     }

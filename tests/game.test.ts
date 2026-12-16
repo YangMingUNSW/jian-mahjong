@@ -1,13 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import { aiDecide } from '../src/ai/ai';
+import { DEFAULT_CONFIG, Mode } from '../src/engine/config';
 import { Game } from '../src/engine/game';
 import { parseKinds } from '../src/engine/tiles';
 
 const K = (s: string) => parseKinds(s)[0];
 
 /** 摆好四家的手牌，东家（0）先出 */
-function setup(hands: string[], jing: [string, string]) {
-  const g = new Game({ seed: 1, dealer: 0 });
+function setup(hands: string[], jing: [string, string], mode: Mode = 'bojing') {
+  const g = new Game({ seed: 1, dealer: 0, config: { ...DEFAULT_CONFIG, mode } });
   g.startHand();
   const used = new Map<number, number>();
   const ids = (s: string) => parseKinds(s).map(k => {
@@ -85,6 +86,39 @@ describe('博精', () => {
     for (const s of g.pendingSeats()) g.act(s, { type: 'pass' });
     expect(g.players[2].passedHu).toBe(true);
     expect(g.turn).toBe(1);
+  });
+});
+
+describe('上下翻精', () => {
+  const ron = [
+    '1z234m678m34p69p45z1s', // 东：打 1z（东风）
+    '123m456p789p234m1z', // 南：单钓东风
+    '147m147p12345z99s', // 西
+    '258m258p9m9p67z189s', // 北
+  ];
+
+  it('没打过精也能点炮胡，没有博精翻倍', () => {
+    const g = setup(ron, ['9s', '1s'], 'fanjing');
+    g.act(0, { type: 'discard', tile: g.players[0].hand[0] });
+    expect(g.claimOptionsFor(1)?.canHu).toBe(true);
+    g.act(1, { type: 'hu' });
+    // 东（放炮、庄家）：1 × 2 × 2 × 2（德国）+ 5 = 13；西、北：1 × 2（德国）+ 5 = 7
+    expect(g.result!.huDelta).toEqual([-13, 27, -7, -7]);
+  });
+
+  it('打出精不算博精，吃了精也没有限制', () => {
+    const hands = [
+      '5s234m678m34p69p45z1s',
+      '34s147m258p12367z',
+      '55s147m147p12345z',
+      '258m258p9m9p67z189s',
+    ];
+    const g = setup(hands, ['5s', '6s'], 'fanjing');
+    const ev = g.act(0, { type: 'discard', tile: g.players[0].hand[0] });
+    expect(ev.find(e => e.type === 'discard')).toMatchObject({ bo: false });
+    expect(g.players[0].boZheng).toBe(0);
+    g.act(1, { type: 'chi', kinds: [K('3s'), K('4s')] });
+    expect(g.players[1].ateJing).toBe(false);
   });
 });
 

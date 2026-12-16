@@ -1,5 +1,6 @@
 import './style.css';
 import { aiClaim, aiTurn } from './ai/ai';
+import { MODE_NAME, Mode } from './engine/config';
 import { Action, ClaimOptions, Game, GameEvent } from './engine/game';
 import { kindName, kindOf } from './engine/tiles';
 import { isMuted, setMuted, sfx, unlockAudio } from './ui/sound';
@@ -16,7 +17,7 @@ const AUTO = params.has('auto');
 const HOLD = params.has('hold');
 const AI_DELAY = 650;
 
-interface Saved { scores: number[]; dealer: number; handNo: number }
+interface Saved { scores: number[]; dealer: number; handNo: number; mode?: Mode }
 
 const view = new View(document.getElementById('app')!);
 view.human = HUMAN;
@@ -34,7 +35,7 @@ function load(): Saved | null {
 
 function save() {
   const dealer = game.result ? game.result.nextDealer : game.dealer;
-  const s: Saved = { scores: game.players.map(p => p.score), dealer, handNo: game.handNo };
+  const s: Saved = { scores: game.players.map(p => p.score), dealer, handNo: game.handNo, mode: game.config.mode };
   localStorage.setItem(SAVE_KEY, JSON.stringify(s));
 }
 
@@ -111,7 +112,7 @@ function humanTurn(): Promise<Action> {
     for (const k of o.bugang) btns.push({ label: '补杠', cls: 'gang', tiles: [k], onClick: () => done({ type: 'bugang', kind: k }) });
     view.setActions(btns);
     const bo = p.boZheng + p.boFu;
-    view.setHint(o.canZimo ? '可以自摸了！' : bo || game.config.noBoJing === 'any'
+    view.setHint(o.canZimo ? '可以自摸了！' : bo || game.config.mode === 'fanjing' || game.config.noBoJing === 'any'
       ? '点一张牌选中，再点一次打出'
       : '点一张牌选中，再点一次打出 · 还没博精，只能自摸');
     view.onTileClick = t => {
@@ -180,8 +181,10 @@ async function handLoop() {
     view.lastDiscard = null;
     view.selected = null;
     game.startHand();
-    view.render(game, { scoreAdjust: game.upperSettle!.delta, hideJing: true, jingShown: 0, deal: true });
-    await sleep(1500);
+    view.render(game, { stage: 'wall', scoreAdjust: game.upperSettle!.delta, hideJing: true, jingShown: 0 });
+    view.table.sweepIn();
+    sfx('rise');
+    await sleep(2200);
     await view.intro(game);
     view.render(game);
     while (game.phase !== 'end') await step();
@@ -215,14 +218,17 @@ view.onMenu = async what => {
 
 async function boot() {
   const saved = load();
-  const [choice] = await Promise.all([AUTO ? 'new' : view.showStart(saved?.scores ?? null), view.table.ready]);
+  const savedMode = saved?.mode ?? 'bojing';
+  const autoMode: Mode = params.get('mode') === 'fanjing' ? 'fanjing' : 'bojing';
+  const startInfo = saved ? { scores: saved.scores, mode: MODE_NAME[savedMode] } : null;
+  const [choice] = await Promise.all([AUTO ? autoMode : view.showStart(startInfo), view.table.ready]);
   unlockAudio();
   if (choice === 'continue' && saved) {
-    game = new Game({ scores: saved.scores, dealer: saved.dealer });
+    game = new Game({ scores: saved.scores, dealer: saved.dealer, config: { mode: savedMode } });
     game.handNo = saved.handNo;
   } else {
     if (!AUTO) localStorage.removeItem(SAVE_KEY);
-    game = new Game();
+    game = new Game({ config: { mode: choice === 'fanjing' ? 'fanjing' : 'bojing' } });
   }
   await handLoop();
 }
