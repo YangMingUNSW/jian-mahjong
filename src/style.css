@@ -95,7 +95,6 @@ html, body {
 .badge.dealer { background: #c0392b; }
 .badge.bo { background: #c28a00; }
 .badge.nobo { background: rgba(255,255,255,.15); color: #cfd8d3; }
-.badge.ate { background: #7b3fa0; }
 
 /* ---------- 按钮和提示 ---------- */
 

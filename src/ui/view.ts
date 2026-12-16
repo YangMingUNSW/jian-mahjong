@@ -139,7 +139,7 @@ export class View {
       const pl = this.plates[pos];
       pl.innerHTML = `<div class="r1"><span class="wind">${WINDS[(seat - g.dealer + 4) % 4]}</span>`
         + `<span class="name">${NAMES[pos]}</span>${seat === g.dealer ? '<span class="badge dealer">庄</span>' : ''}</div>`
-        + `<div class="score">${score}</div><div class="r3">${boText}${p.ateJing ? '<span class="badge ate">吃过精</span>' : ''}</div>`;
+        + `<div class="score">${score}</div><div class="r3">${boText}</div>`;
       pl.classList.toggle('turn', (g.phase === 'turn' && g.turn === seat) || (g.phase === 'claim' && g.pendingSeats().includes(seat)));
     }
     const js = o.jingShown ?? 2;
@@ -383,9 +383,9 @@ export class View {
   async showRules(mode?: Mode): Promise<void> {
     const title = mode === 'bojing' ? '博精规则速览' : mode === 'fanjing' ? '吉安麻将规则速览（上下翻精）' : '规则速览';
     const hu = '点炮、自摸都能胡，打出精没有加成。';
-    const bo = '打出一张精就是博精。没博过精只能自摸；吃过精的人要博过精才能胡。胡牌时每博一张正精 ×4、副精 ×2，可以连乘。';
-    const take = mode === 'bojing' ? '别人打的精只能吃，不能碰杠。'
-      : `别人打的精能吃、碰、明杠，被拿走的精，精分算拿走的人的${mode ? '' : '（博精玩法里只能吃）'}。`;
+    const bo = '打出一张精就是博精，博出来的精谁都不能吃碰杠。没博过精只能自摸；胡牌时每博一张正精 ×4、副精 ×2，可以连乘。';
+    const take = mode === 'bojing' ? '别人博出来的精不能吃、碰、杠，只能胡。'
+      : `别人打的精能吃、碰、明杠，被拿走的精，精分算拿走的人的${mode ? '' : '（博精玩法里不能吃碰杠）'}。`;
     const modeText = mode === 'fanjing' ? `<p><b>胡牌</b>：${hu}</p>`
       : mode === 'bojing' ? `<p><b>博精</b>：${bo}</p>`
       : `<p><b>上下翻精</b>（吉安麻将常规打法）：${hu}</p><p><b>博精</b>（另一种玩法）：${bo}</p>`;

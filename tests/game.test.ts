@@ -33,21 +33,21 @@ function setup(hands: string[], jing: [string, string], mode: Mode = 'bojing') {
 describe('博精', () => {
   const hands = [
     '5s234m678m34p69p45z1s', // 东：14 张，先打 5s（正精）
-    '34s147m258p12367z', // 南：能吃 5s
-    '55s147m147p12345z', // 西：两张 5s，但精不能碰
+    '34s147m258p12367z', // 南：有 3s4s，但博出来的精不能吃
+    '55s147m147p12345z', // 西：两张 5s，但博出来的精不能碰
     '258m258p9m9p67z189s', // 北
   ];
 
-  it('精只能吃不能碰杠，吃了精要记下来', () => {
+  it('博出来的精谁都不能吃碰杠', () => {
     const g = setup(hands, ['5s', '6s']);
     g.act(0, { type: 'discard', tile: g.players[0].hand[0] });
     expect(g.players[0].boZheng).toBe(1);
+    expect(g.claimOptionsFor(1)).toBeNull();
     expect(g.claimOptionsFor(2)).toBeNull();
-    const o = g.claimOptionsFor(1)!;
-    expect(o.chi).toContainEqual([K('3s'), K('4s')]);
-    g.act(1, { type: 'chi', kinds: [K('3s'), K('4s')] });
-    expect(g.players[1].ateJing).toBe(true);
-    expect(g.players[0].river).toHaveLength(0);
+    // 没人要，直接轮到下家摸牌，精留在东的牌河里
+    expect(g.phase).toBe('turn');
+    expect(g.turn).toBe(1);
+    expect(g.players[0].river).toHaveLength(1);
   });
 
   const ron = [
@@ -107,7 +107,7 @@ describe('上下翻精', () => {
     expect(g.result!.huDelta).toEqual([-13, 27, -7, -7]);
   });
 
-  it('打出精不算博精，吃了精也没有限制', () => {
+  it('打出精不算博精，别人能吃', () => {
     const hands = [
       '5s234m678m34p69p45z1s',
       '34s147m258p12367z',
@@ -121,7 +121,6 @@ describe('上下翻精', () => {
     g.act(1, { type: 'chi', kinds: [K('3s'), K('4s')] });
     g.act(2, { type: 'pass' });
     expect(g.players[1].melds).toHaveLength(1);
-    expect(g.players[1].ateJing).toBe(false);
   });
 
   it('别人打的精能碰，碰走的精分算碰的人', () => {

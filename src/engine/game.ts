@@ -29,8 +29,6 @@ export interface PlayerState {
   river: TileId[];
   boZheng: number;
   boFu: number;
-  /** 本局吃过别人打的精 */
-  ateJing: boolean;
   /** 过胡：到下次摸牌前不能胡别人打的牌 */
   passedHu: boolean;
   /** 本局摸了几次牌（地胡判定） */
@@ -111,7 +109,7 @@ interface ClaimState {
 function newPlayer(score: number): PlayerState {
   return {
     hand: [], melds: [], river: [], boZheng: 0, boFu: 0,
-    ateJing: false, passedHu: false, draws: 0, score,
+    passedHu: false, draws: 0, score,
   };
 }
 
@@ -199,7 +197,6 @@ export class Game {
     const p = this.players[s];
     if (this.config.mode === 'bojing') {
       const bo = p.boZheng + p.boFu;
-      if (p.ateJing && bo === 0) return false;
       if (zimo) return !(this.config.noBoJing === 'none' && bo === 0);
       if (this.config.noBoJing !== 'any' && bo === 0) return false;
     } else if (zimo) {
@@ -363,12 +360,12 @@ export class Game {
     const canHu = this.huAllowed(s, false)
       && this.winOptionsFor(p, [...p.hand, tile], tile).length > 0;
     if (rob) return canHu ? { tile, from, rob, canHu, canPeng: false, canGang: false, chi: [] } : null;
-    // 别人打的精：上下翻精里能吃、碰、明杠，博精玩法里只能吃
+    // 别人打的精：上下翻精里能吃、碰、明杠；博精玩法里谁博出来的精都不能吃碰杠，只能胡
     const takeJing = !this.isWildKind(k) || this.config.mode === 'fanjing';
     const n = p.hand.filter(t => kindOf(t) === k).length;
     const canPeng = takeJing && n >= 2;
     const canGang = takeJing && n >= 3 && this.wall.length > 0;
-    const chi = s === (from + 1) % 4 ? chiOptions(p.hand.map(kindOf), k) : [];
+    const chi = takeJing && s === (from + 1) % 4 ? chiOptions(p.hand.map(kindOf), k) : [];
     if (!canHu && !canPeng && !canGang && chi.length === 0) return null;
     return { tile, from, rob, canHu, canPeng, canGang, chi };
   }
@@ -457,7 +454,6 @@ export class Game {
       };
       p.melds.push(meld);
       this.anyCall = true;
-      if (this.config.mode === 'bojing' && this.isWild(cl.tile)) p.ateJing = true;
       this.ev.push({ type: 'meld', seat: cs, meld });
       this.beginTurnAfterCall(cs);
       return;
