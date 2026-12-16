@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { aiDecide } from '../src/ai/ai';
 import { DEFAULT_CONFIG, Mode } from '../src/engine/config';
 import { Game } from '../src/engine/game';
+import type { JingSettlement } from '../src/engine/scoring';
 import { parseKinds } from '../src/engine/tiles';
 
 const K = (s: string) => parseKinds(s)[0];
@@ -118,7 +119,29 @@ describe('上下翻精', () => {
     expect(ev.find(e => e.type === 'discard')).toMatchObject({ bo: false });
     expect(g.players[0].boZheng).toBe(0);
     g.act(1, { type: 'chi', kinds: [K('3s'), K('4s')] });
+    g.act(2, { type: 'pass' });
+    expect(g.players[1].melds).toHaveLength(1);
     expect(g.players[1].ateJing).toBe(false);
+  });
+
+  it('别人打的精能碰，碰走的精分算碰的人', () => {
+    const hands = [
+      '5s234m678m34p69p45z1s', // 东：先打 5s（正精）
+      '34s147m258p12367z', // 南：能吃
+      '55s147m147p12345z', // 西：两张 5s，能碰
+      '258m258p9m9p67z189s', // 北
+    ];
+    const g = setup(hands, ['5s', '6s'], 'fanjing');
+    g.act(0, { type: 'discard', tile: g.players[0].hand[0] });
+    expect(g.claimOptionsFor(2)?.canPeng).toBe(true);
+    expect(g.claimOptionsFor(2)?.canGang).toBe(false);
+    g.act(1, { type: 'chi', kinds: [K('3s'), K('4s')] });
+    g.act(2, { type: 'peng' });
+    expect(g.players[2].melds[0]).toMatchObject({ type: 'peng', from: 0 });
+    expect(g.players[0].river).toHaveLength(0);
+    // 三张正精都算西的：2 × 3 = 6；东打出的那张不再算东的
+    const lower = (g as unknown as { lowerSettlement(): JingSettlement }).lowerSettlement();
+    expect(lower.raw).toEqual([0, 0, 6, 0]);
   });
 });
 

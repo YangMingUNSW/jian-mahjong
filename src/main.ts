@@ -126,7 +126,7 @@ function humanTurn(): Promise<Action> {
         const z = kindOf(t) === game.jing[0];
         view.setHint(`再点一次打出 = 博精（${z ? '正精：胡牌分 ×4' : '副精：胡牌分 ×2'}）`);
       } else if (game.isWild(t)) {
-        view.setHint(`再点一次打出 ${kindName(kindOf(t))}（这是精，留着能当万能牌）`);
+        view.setHint(`再点一次打出 ${kindName(kindOf(t))}（精，打出去没有加成；被吃碰走就算对方的精分）`);
       } else {
         view.setHint(`再点一次打出 ${kindName(kindOf(t))}`);
       }

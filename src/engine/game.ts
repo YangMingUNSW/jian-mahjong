@@ -363,9 +363,10 @@ export class Game {
     const canHu = this.huAllowed(s, false)
       && this.winOptionsFor(p, [...p.hand, tile], tile).length > 0;
     if (rob) return canHu ? { tile, from, rob, canHu, canPeng: false, canGang: false, chi: [] } : null;
-    const wildKind = this.isWildKind(k); // 别人打的精只能吃
+    // 别人打的精：上下翻精里能吃能碰，博精玩法里只能吃；都不能明杠
+    const wildKind = this.isWildKind(k);
     const n = p.hand.filter(t => kindOf(t) === k).length;
-    const canPeng = !wildKind && n >= 2;
+    const canPeng = (!wildKind || this.config.mode === 'fanjing') && n >= 2;
     const canGang = !wildKind && n >= 3 && this.wall.length > 0;
     const chi = s === (from + 1) % 4 ? chiOptions(p.hand.map(kindOf), k) : [];
     if (!canHu && !canPeng && !canGang && chi.length === 0) return null;
