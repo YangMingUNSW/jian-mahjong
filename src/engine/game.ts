@@ -356,14 +356,14 @@ export class Game {
   private computeClaim(s: Seat, tile: TileId, from: Seat, rob: boolean): ClaimOptions | null {
     const p = this.players[s];
     const k = kindOf(tile);
-    // 别人打的精：上下翻精里能吃、碰、明杠、胡；博精玩法里谁博出来的精都不能吃、不能胡，只能碰
+    // 别人打的精：上下翻精里能吃、碰、明杠、胡；博精玩法里谁博出来的精都不能吃、不能胡，能碰、能明杠
     const boJing = !rob && this.config.mode === 'bojing' && this.isWildKind(k);
     const canHu = !boJing && this.huAllowed(s, false)
       && this.winOptionsFor(p, [...p.hand, tile], tile).length > 0;
     if (rob) return canHu ? { tile, from, rob, canHu, canPeng: false, canGang: false, chi: [] } : null;
     const n = p.hand.filter(t => kindOf(t) === k).length;
     const canPeng = n >= 2;
-    const canGang = !boJing && n >= 3 && this.wall.length > 0;
+    const canGang = n >= 3 && this.wall.length > 0;
     const chi = !boJing && s === (from + 1) % 4 ? chiOptions(p.hand.map(kindOf), k) : [];
     if (!canHu && !canPeng && !canGang && chi.length === 0) return null;
     return { tile, from, rob, canHu, canPeng, canGang, chi };

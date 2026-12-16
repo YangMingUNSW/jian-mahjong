@@ -31,21 +31,23 @@ function setup(hands: string[], jing: [string, string], mode: Mode = 'bojing') {
 }
 
 describe('博精', () => {
-  it('博出来的精不能吃、不能胡，只能碰', () => {
+  it('博出来的精不能吃、不能胡，能碰能明杠', () => {
     const g = setup([
       '5s234m678m34p69p45z1s', // 东：先博 5s（正精）
       '34s123m456m789m11p', // 南：听 2s、5s，也博过精，但博出来的精不能胡、不能吃
-      '55s147m147p12345z', // 西：两张 5s，可以碰
+      '555s147m147p1234z', // 西：三张 5s，能碰能杠
       '258m258p9m9p67z189s', // 北
     ], ['5s', '6s']);
     g.players[1].boZheng = 1;
     g.act(0, { type: 'discard', tile: g.players[0].hand[0] });
     expect(g.players[0].boZheng).toBe(1);
     expect(g.claimOptionsFor(1)).toBeNull();
-    expect(g.claimOptionsFor(2)).toMatchObject({ canHu: false, canPeng: true, canGang: false, chi: [] });
-    g.act(2, { type: 'peng' });
-    expect(g.players[2].melds[0]).toMatchObject({ type: 'peng', from: 0 });
+    expect(g.claimOptionsFor(2)).toMatchObject({ canHu: false, canPeng: true, canGang: true, chi: [] });
+    g.act(2, { type: 'minggang' });
+    expect(g.players[2].melds[0]).toMatchObject({ type: 'minggang', from: 0 });
     expect(g.players[0].boZheng).toBe(1);
+    // 明杠的精也是杠精：东是庄家付 20，南、北各付 10
+    expect((g as unknown as { gangDelta(): number[] }).gangDelta()).toEqual([-20, -10, 40, -10]);
   });
 
   it('没人要的博精留在牌河里，轮到下家摸牌', () => {
