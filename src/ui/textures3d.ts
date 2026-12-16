@@ -82,13 +82,15 @@ async function svgImage(svg: string, w: number, h: number): Promise<HTMLImageEle
 
 export interface FaceMaps { map: THREE.Texture; normal: THREE.Texture; rough: THREE.Texture }
 
-/** 34 种牌面：象牙底色 + 图案，另配"刻进去"的法线图和粗糙度图（字比牌面略哑） */
-export async function faceMaps(aniso: number): Promise<FaceMaps[]> {
-  // 贴图只盖牌面平的那块（宽 0.84、高 1.2），SVG 的 300×400 对应整张牌（1 × 1.36），所以画得比画布大一圈
+/**
+ * 34 种牌面：象牙底色 + 图案，另配"刻进去"的法线图和粗糙度图（字比牌面略哑）。
+ * 贴图只盖牌面平的那块（faceW × faceH），SVG 的 300×400 对应整张牌（宽 1），所以画得比画布大一圈。
+ */
+export async function faceMaps(aniso: number, faceW: number, faceH: number): Promise<FaceMaps[]> {
   const W = 512;
-  const H = 720;
-  const SW = 605;
-  const SH = 807;
+  const H = Math.round((W * faceH) / faceW);
+  const SW = Math.round(W / faceW);
+  const SH = Math.round((SW * 4) / 3);
   return Promise.all(Array.from({ length: KINDS }, async (_, k) => {
     const img = await svgImage(faceSvg(k), SW, SH);
     const [ink, ix] = canvas(W, H);
@@ -120,36 +122,48 @@ export async function faceMaps(aniso: number): Promise<FaceMaps[]> {
   }));
 }
 
-/** 牌身清漆上的细微污渍和擦痕：清漆粗糙度在 0.05～0.2 之间起伏，反光不再像塑料那么匀 */
-export function smudgeMap() {
+/**
+ * 牌的磨损贴图（可以平铺）：R 是擦痕，G 是污渍（大片的起伏），B 是细小的斑点。
+ * 材质拿它调清漆的粗糙度，反光就不会像塑料那么匀。
+ */
+export function wearMap() {
   const S = 512;
   const a = valueNoise(S, S, 64, 3);
   const b = valueNoise(S, S, 13, 9);
   const [c, x] = canvas(S, S);
   const img = x.createImageData(S, S);
-  for (let i = 0; i < S * S; i++) {
-    const n = a[i] * 0.65 + b[i] * 0.35;
-    const v = (0.05 + 0.15 * Math.pow(n, 2.2)) * 255;
-    img.data.set([v, v, v, 255], i * 4);
-  }
-  x.putImageData(img, 0, 0);
-  // 几道很淡的擦痕
   let s = 21;
   const rnd = () => ((s = (s * 1664525 + 1013904223) >>> 0) / 4294967296);
+  for (let i = 0; i < S * S; i++) {
+    const smudge = Math.pow(a[i] * 0.65 + b[i] * 0.35, 2.2);
+    const speck = rnd() < 0.004 ? 120 + rnd() * 135 : 0;
+    img.data.set([0, smudge * 255, speck, 255], i * 4);
+  }
+  x.putImageData(img, 0, 0);
+  // 擦痕画在红色通道里，越过边的地方从另一边接上
+  x.globalCompositeOperation = 'lighter';
   x.lineCap = 'round';
-  for (let i = 0; i < 40; i++) {
+  for (let i = 0; i < 70; i++) {
     const px = rnd() * S;
     const py = rnd() * S;
     const ang = rnd() * Math.PI;
-    const l = 20 + rnd() * 80;
-    x.strokeStyle = `rgba(80,80,80,${0.25 + rnd() * 0.35})`;
-    x.lineWidth = 0.6 + rnd();
-    x.beginPath();
-    x.moveTo(px, py);
-    x.quadraticCurveTo(px + Math.cos(ang) * l * 0.5 + (rnd() - 0.5) * 12, py + Math.sin(ang) * l * 0.5, px + Math.cos(ang) * l, py + Math.sin(ang) * l);
-    x.stroke();
+    const l = 14 + rnd() * 90;
+    const bend = (rnd() - 0.5) * 14;
+    x.strokeStyle = `rgba(255,0,0,${0.12 + rnd() * 0.4})`;
+    x.lineWidth = 0.5 + rnd() * 0.9;
+    for (const dx of [-S, 0, S]) {
+      for (const dy of [-S, 0, S]) {
+        x.beginPath();
+        x.moveTo(px + dx, py + dy);
+        x.quadraticCurveTo(
+          px + dx + Math.cos(ang) * l * 0.5 - Math.sin(ang) * bend, py + dy + Math.sin(ang) * l * 0.5 + Math.cos(ang) * bend,
+          px + dx + Math.cos(ang) * l, py + dy + Math.sin(ang) * l,
+        );
+        x.stroke();
+      }
+    }
   }
-  const t = dataTex(c, 4);
+  const t = dataTex(c, 8);
   t.wrapS = t.wrapT = THREE.RepeatWrapping;
   return t;
 }
