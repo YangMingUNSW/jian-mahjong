@@ -7,7 +7,9 @@
     "dev": "vite --host",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview --host",
-    "test": "vitest run"
+    "test": "vitest run",
+    "desktop": "npm run build && npm --prefix desktop start",
+    "desktop:dist": "npm run build && npm --prefix desktop run dist"
   },
   "devDependencies": {
     "@types/three": "^0.187.0",

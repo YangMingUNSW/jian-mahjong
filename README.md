@@ -24,6 +24,20 @@ npm run dev
 - 右上角"画质"可以切到省电模式（关掉阴影、环境光遮蔽和镜头效果），显卡吃力的时候用。
 - 地址后面加 `?auto` 是观战模式：四家都由电脑打上下翻精；加 `?auto&mode=bojing` 看博精。
 
+## 桌面版
+
+不想开浏览器的话，可以打包成 Windows 桌面程序。桌面版用 Electron，自带浏览器内核，能离线玩。
+
+```bash
+npm install --prefix desktop   # 第一次先装
+npm run desktop                # 直接打开桌面版
+npm run desktop:dist           # 打成安装包，放在 desktop/release/ 里
+```
+
+- F11 全屏，Esc 退出全屏。
+- 安装包没有数字签名，第一次运行时 Windows 可能提示"已保护你的电脑"，点"更多信息"再点"仍要运行"。
+- 桌面版的总分和浏览器里的分开存。
+
 ## 文档
 
 - [规则](docs/rules.md)
@@ -40,6 +54,7 @@ npm run dev
 - [x] 能玩的界面
 - [x] 动画和音效
 - [x] 3D 牌桌和特效
+- [x] 桌面版
 
 ## 许可
 

@@ -1,6 +1,6 @@
 # 开发约定
 
-小型自用网页游戏，保持简单：不用前端框架、不做后端。只考虑电脑上玩，画质往高里做，不为手机让步。
+小型自用网页游戏，也能打包成桌面程序。保持简单：不用前端框架、不做后端。只考虑电脑上玩，画质往高里做，不为手机让步。
 
 ## 技术栈
 
@@ -27,6 +27,7 @@ src/ui/        网页界面（view.ts）、牌面 SVG、音效
                textures3d.ts 代码画的贴图；dice3d.ts 物理骰子；post3d.ts 后期；vfx3d.ts 粒子和光效
                tiles/ 牌面 SVG（外部素材）
 public/media/  环境光 HDR、桌布和木纹贴图、字体（外部素材，来源见 CREDITS.md）
+desktop/       桌面版：Electron 外壳（main.cjs），把打包好的 dist/ 装进去；依赖单独装在这里
 tests/         测试
 ```
 
@@ -50,4 +51,6 @@ npm install
 npm run dev     # 本地试玩
 npm test        # 测试
 npm run build   # 打包到 dist/
+npm run desktop       # 桌面版（先 npm install --prefix desktop）
+npm run desktop:dist  # 桌面版安装包，放在 desktop/release/
 ```
