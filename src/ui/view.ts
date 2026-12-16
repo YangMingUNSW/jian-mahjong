@@ -10,10 +10,12 @@ import { SyncOpts, Table3D } from './table3d';
 import { faceSvg } from './tileface';
 
 // 画面：底层是 3D 牌桌（table3d.ts），上面盖一层网页元素：名牌、精牌、按钮、提示、大字和弹窗。
-// 网页层按 1280 × 720 设计，跟着窗口整体缩放。
+// 网页层按 1280 × 720 设计，跟着窗口整体缩放；屏幕比 16:9 宽时舞台跟着变宽（不留黑边）。
+// 手机横屏是"紧凑"模式：舞台逻辑高度只有 500，同样的字和按钮在屏幕上就大了一截。
 
 export const W = 1280;
 export const H = 720;
+const COMPACT_H = 500;
 const NAMES = ['你', '下家', '对家', '上家'];
 const WINDS = ['东', '南', '西', '北'];
 const CALLOUT_AT: [number, number][] = [[640, 455], [1010, 330], [640, 175], [270, 330]];
@@ -167,6 +169,11 @@ export class View {
   /** 名牌上的分先扣掉这些（结算演出里分数一笔笔"到账"） */
   scoreHold: number[] | null = null;
   private scale = 1;
+  /** 舞台的逻辑宽高（桌面 16:9 是 1280 × 720） */
+  private sw = W;
+  private sh = H;
+  /** 开局演完了：精框里只留本局的正副精 */
+  private playing = false;
   private clickCb: ((t: TileId) => void) | null = null;
   human: Seat = 0;
   selected: TileId | null = null;
@@ -189,12 +196,24 @@ export class View {
     this.actions = div('actions');
     this.hint = div('hint');
     this.banner = div('banner');
-    const menu = div('menu',
-      '<button data-m="rules">规则</button><button data-m="sound">音效</button>'
-      + '<button data-m="quality">画质</button><button data-m="restart">重开</button>');
+    // 菜单平时收成一个小按钮，点开才有规则、音效、画质、重开
+    const menu = div('menu', '<button class="mt" aria-label="菜单">☰</button><div class="ml">'
+      + '<button data-m="rules">规则</button><button data-m="sound">音效</button>'
+      + '<button data-m="quality">画质</button><button data-m="restart">重开</button></div>');
     menu.addEventListener('click', e => {
-      const m = (e.target as HTMLElement).closest('button')?.dataset.m;
+      const b = (e.target as HTMLElement).closest('button');
+      if (!b) return;
+      if (b.classList.contains('mt')) {
+        menu.classList.toggle('open');
+        return;
+      }
+      menu.classList.remove('open');
+      const m = b.dataset.m;
       if (m) this.onMenu?.(m as 'rules' | 'sound' | 'quality' | 'restart');
+    });
+    // 点别处收起
+    document.addEventListener('pointerdown', e => {
+      if (!menu.contains(e.target as Node)) menu.classList.remove('open');
     });
     this.fx = div('fx');
     this.tingMarks = div('tingmarks');
@@ -208,9 +227,33 @@ export class View {
     };
     this.stage.append(this.tingMarks, this.jingBox, this.actions, this.hint, this.tingPanel, this.tingChip, this.banner, menu, this.fx);
     root.appendChild(this.stage);
+    // 竖着拿手机时提示横过来（只在手机上，见样式表）
+    root.appendChild(div('rotate-tip', '<div class="ph"></div><b>把手机横过来玩</b><span>竖屏太窄，牌桌放不下</span>'));
+    // 量刘海、底部横条占掉的地方
+    const probe = div('safe-probe');
+    root.appendChild(probe);
     const fit = () => {
-      this.scale = Math.min(window.innerWidth / W, window.innerHeight / H);
-      this.stage.style.transform = `translate(-50%, -50%) scale(${this.scale})`;
+      const vw = window.innerWidth;
+      const vh = window.innerHeight;
+      const compact = matchMedia('(pointer: coarse)').matches && Math.min(vw, vh) < 560;
+      const cs = getComputedStyle(probe);
+      const [il, ir, it, ib] = compact
+        ? [cs.paddingLeft, cs.paddingRight, cs.paddingTop, cs.paddingBottom].map(v => parseFloat(v) || 0)
+        : [0, 0, 0, 0];
+      const aw = vw - il - ir;
+      const ah = vh - it - ib;
+      this.sh = compact ? COMPACT_H : H;
+      this.sw = Math.max(Math.round((this.sh * W) / H), Math.round((this.sh * aw) / ah));
+      this.scale = Math.min(aw / this.sw, ah / this.sh);
+      const st = this.stage.style;
+      st.width = `${this.sw}px`;
+      st.height = `${this.sh}px`;
+      st.left = `${il + aw / 2}px`;
+      st.top = `${it + ah / 2}px`;
+      st.setProperty('--k', String(this.sh / H));
+      st.transform = `translate(-50%, -50%) scale(${this.scale})`;
+      this.stage.classList.toggle('compact', compact);
+      this.table.setCompact(compact);
       // 等 3D 那边按新尺寸改完镜头再摆标记
       requestAnimationFrame(() => this.placeTingMarks());
     };
@@ -220,6 +263,7 @@ export class View {
       stage: this.stage,
       table: this.table,
       scale: () => this.scale,
+      size: () => ({ w: this.sw, h: this.sh }),
       posOf: s => this.posOf(s),
       plateCenter: s => {
         const pl = this.plates[this.posOf(s)];
@@ -283,8 +327,9 @@ export class View {
     const showJing = js >= 2 && !o.hideJing;
     this.jingBox.innerHTML = `<span class="mode">${MODE_NAME[g.config.mode]}</span><span class="lbl">精</span>`
       + (showJing ? tileHtml(g.jing[0], 'jz') + tileHtml(g.jing[1], 'jf') : '<div class="t back"></div><div class="t back"></div>')
-      + '<span class="lbl up">上精</span>'
-      + (js >= 1 ? tileHtml(g.upperJing[0]) : '<div class="t back"></div>');
+      + '<span class="upj"><span class="lbl up">上精</span>'
+      + (js >= 1 ? tileHtml(g.upperJing[0]) : '<div class="t back"></div>') + '</span>';
+    this.jingBox.classList.toggle('play', this.playing);
     this.placeTingMarks();
   }
 
@@ -368,7 +413,10 @@ export class View {
   /** cls 里 small 是提示（普通字体），plain 是吃碰（只有字，没有墨和光） */
   callout(seat: Seat | null, text: string, cls = '') {
     const hu = cls.includes('hu');
-    const [x, y] = seat === null || hu ? [640, 330] : CALLOUT_AT[this.posOf(seat)];
+    const k = this.sh / H;
+    const [x0, y0] = seat === null || hu ? [640, 330] : CALLOUT_AT[this.posOf(seat)];
+    const x = this.sw / 2 + (x0 - W / 2) * k;
+    const y = this.sh / 2 + (y0 - H / 2) * k;
     const small = cls.includes('small');
     const plain = cls.includes('plain');
     const e = div(`callout ${cls}`, `${hu ? '<i class="rays"></i>' : ''}${small || plain ? '' : '<i class="swipe"></i>'}<span class="word"><b>${small ? text : fan(text)}</b></span>`);
@@ -461,6 +509,7 @@ export class View {
   // ---------------- 开局翻精 ----------------
 
   async intro(g: Game) {
+    this.playing = false;
     const up = g.upperSettle!;
     const n = g.dice[0] + g.dice[1];
     const title = `${MODE_NAME[g.config.mode]} · 第 ${g.handNo} 局 · ${this.seatLabel(g, g.dealer)}坐庄`;
@@ -508,6 +557,9 @@ export class View {
     this.table.sparkleJing(g, this.human);
     await sleep(1200);
     this.setBanner(null);
+    // 开局演完：玩法标签和上精收起来，精框里只留本局的正副精
+    this.playing = true;
+    this.jingBox.classList.add('play');
   }
 
   /** 一手牌里的正、副精，正精排前面 */

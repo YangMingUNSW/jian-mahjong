@@ -17,6 +17,9 @@ const AUTO = params.has('auto');
 /** ?auto&hold：观战时结算弹窗不自动关（调试画面用） */
 const HOLD = params.has('hold');
 const AI_DELAY = 650;
+/** 打开游戏后的头几次出牌给操作提示，会了就不再挡画面（选精、过胡这类要紧的提醒照旧） */
+const TEACH = 2;
+let taught = 0;
 
 interface Saved { scores: number[]; dealer: number; handNo: number; mode?: Mode }
 
@@ -157,11 +160,13 @@ function humanTurn(): Promise<Action> {
     view.setTing(null);
     view.setTingMarks(p.hand.filter(t => tingOf(t)));
     const bo = p.boZheng + p.boFu;
-    view.setHint(o.canZimo ? '可以自摸了！' : bo || game.config.mode === 'fanjing' || game.config.noBoJing === 'any'
+    const teach = taught < TEACH;
+    view.setHint(!teach ? '' : o.canZimo ? '可以自摸了！' : bo || game.config.mode === 'fanjing' || game.config.noBoJing === 'any'
       ? '点一张牌选中，再点一次打出'
       : '点一张牌选中，再点一次打出 · 还没博精，只能自摸');
     view.onTileClick = t => {
       if (view.selected === t) {
+        taught++;
         done({ type: 'discard', tile: t });
         return;
       }
@@ -174,7 +179,7 @@ function humanTurn(): Promise<Action> {
       } else if (game.isWild(t)) {
         view.setHint(`再点一次打出 ${kindName(kindOf(t))}（精，打出去没有加成；被吃碰杠走就算对方的精分）`);
       } else {
-        view.setHint(`再点一次打出 ${kindName(kindOf(t))}`);
+        view.setHint(teach ? `再点一次打出 ${kindName(kindOf(t))}` : '');
       }
     };
   });
@@ -200,9 +205,10 @@ function humanClaim(o: ClaimOptions): Promise<Action> {
     btns.push({ label: '过', cls: 'pass', onClick: () => done({ type: 'pass' }) });
     view.setActions(btns);
     const who = view.seatLabel(game, o.from);
-    // 过了胡就是过胡：自己摸牌之前不能再胡别人打的牌
-    const pass = o.canHu ? ' · 过了就是过胡，摸牌前不能再胡别人打的' : '';
-    view.setHint((o.rob ? `${who}补杠 ${kindName(k)}，可以抢杠胡` : `${who}打出 ${kindName(k)}`) + pass);
+    // 谁打了什么桌上看得见，熟了以后只提要紧的：抢杠；过了胡就是过胡，自己摸牌之前不能再胡别人打的牌
+    const what = o.rob ? `${who}补杠 ${kindName(k)}，可以抢杠胡` : taught < TEACH ? `${who}打出 ${kindName(k)}` : '';
+    const pass = o.canHu ? '过了就是过胡，摸牌前不能再胡别人打的' : '';
+    view.setHint([what, pass].filter(Boolean).join(' · '));
   });
 }
 
