@@ -1,5 +1,5 @@
 import type { Game, HandResult, Meld, Seat } from '../engine/game';
-import { MODE_NAME } from '../engine/config';
+import { MODE_NAME, Mode } from '../engine/config';
 import { SHAPE_BASE, SHAPE_NAME } from '../engine/hand';
 import { huLabels } from '../engine/scoring';
 import { Kind, kindName, kindOf, TileId } from '../engine/tiles';
@@ -367,28 +367,35 @@ export class View {
   /** 返回 continue（接着上次打）或者新开的玩法 */
   async showStart(saved: { scores: number[]; mode: string } | null): Promise<'continue' | 'fanjing' | 'bojing'> {
     const html = '<div class="start"><h1>吉安麻将</h1><p class="tag">你和三个电脑打</p>'
-      + '<p>两种玩法都是开局先翻<b>上精</b>按起手牌结算一次，再翻<b>下精</b>当本局的万能牌，都算精分。</p>'
-      + '<p><b>上下翻精</b>：点炮、自摸随便胡。<br><b>博精</b>：打出精叫博精，没博过精只能自摸；胡牌时博一张正精 ×4、副精 ×2。</p>'
+      + '<p><b>上下翻精</b>是吉安麻将的常规打法：开局先翻<b>上精</b>，按起手牌结算一次精分；再翻<b>下精</b>当本局的万能牌。点炮、自摸都能胡。</p>'
+      + '<p><b>博精</b>（飘精）是另外一种玩法：打出精叫博精，没博过精只能自摸；胡牌时博一张正精 ×4、副精 ×2。翻精和其他算分跟上下翻精一样。</p>'
       + (saved ? `<p class="saved">上次是${saved.mode}，总分：${saved.scores.map((v, i) => `${NAMES[i]} ${v}`).join('，')}</p>` : '')
       + '</div>';
     const btns = [
       ...(saved ? [{ label: '接着打', cls: 'primary', value: 'continue' }] : []),
       { label: saved ? '新开 · 上下翻精' : '上下翻精', cls: saved ? '' : 'primary', value: 'fanjing' },
-      { label: saved ? '新开 · 博精' : '博精', cls: saved ? '' : 'primary', value: 'bojing' },
+      { label: saved ? '新开 · 博精' : '博精', value: 'bojing' },
     ];
     return (await this.modal(html, btns)) as 'continue' | 'fanjing' | 'bojing';
   }
 
-  async showRules(): Promise<void> {
-    const html = `<div class="rules"><h2>规则速览</h2>
+  /** 规则速览：只讲当前这种玩法（还没开局时两种都讲） */
+  async showRules(mode?: Mode): Promise<void> {
+    const title = mode === 'bojing' ? '博精规则速览' : mode === 'fanjing' ? '吉安麻将规则速览（上下翻精）' : '规则速览';
+    const hu = '点炮、自摸都能胡，打出精没有加成。';
+    const bo = '打出一张精就是博精。没博过精只能自摸；吃过精的人要博过精才能胡。胡牌时每博一张正精 ×4、副精 ×2，可以连乘。';
+    const modeText = mode === 'fanjing' ? `<p><b>胡牌</b>：${hu}</p>`
+      : mode === 'bojing' ? `<p><b>博精</b>：${bo}</p>`
+      : `<p><b>上下翻精</b>（吉安麻将常规打法）：${hu}</p><p><b>博精</b>（另一种玩法）：${bo}</p>`;
+    const html = `<div class="rules"><h2>${title}</h2>
 <p><b>翻精</b>：发完牌先翻<b>上精</b>（这张是上正精，下一张是上副精），按每家起手牌马上结算一次精分；再翻<b>下精</b>（正精、副精）当本局的万能牌。“下一张”：9→1，东→南→西→北→东，中→发→白→中。</p>
 <p><b>精</b>：胡牌时能当任何牌；吃碰杠时只当本牌。别人打的精只能吃，不能碰杠。</p>
-<p><b>两种玩法</b>：上下翻精和博精都翻精、都算精分。上下翻精点炮自摸随便胡；博精玩法多下面这条。</p>
-<p><b>博精</b>（只在博精玩法里）：打出一张精就是博精。没博过精只能自摸；吃过精的人要博过精才能胡。胡牌时每博一张正精 ×4、副精 ×2，可以连乘。</p>
+${modeText}
 <p><b>牌型</b>：平胡 1，小七对 2，十三烂 2，大七对 4，七星十三烂 4。字牌三张不同的风牌、中发白都算顺子。</p>
 <p><b>胡牌分</b>：自摸三家 ×2；点炮放炮的 ×2，另两家 ×1；庄家 ×2；德国（没用精当万能）×2 再 +5；精钓、杠开、抢杠各 ×2；每家封顶 200。</p>
 <p><b>精分</b>：正精 2、副精 1；满 5 分冲关：5→10、6→18、7→28、8→40、9→54、10→70；只有一家有精是霸王 ×2；两两对算差额。下家吃你的精才冲关，你一家全付。</p>
-<p><b>杠分</b>：暗杠每家 2，明杠、补杠每家 1，杠精每家 10。</p></div>`;
+<p><b>杠分</b>：暗杠每家 2，明杠、补杠每家 1，杠精每家 10。</p>
+${mode === 'fanjing' ? '<p>博精（飘精）是另外一种玩法，点"重开"回到开局界面可以选。</p>' : ''}</div>`;
     await this.modal(html, [{ label: '知道了', cls: 'primary', value: 'ok' }]);
   }
 }

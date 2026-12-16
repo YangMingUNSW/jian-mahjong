@@ -123,11 +123,11 @@ describe('上下翻精', () => {
 });
 
 describe('电脑对打', () => {
-  it('打 300 局：每局输赢加起来为 0，牌数对得上', () => {
+  it('打 300 局（两种玩法各一半）：每局输赢加起来为 0，牌数对得上', () => {
     let hu = 0;
     let draws = 0;
     for (let seed = 1; seed <= 300; seed++) {
-      const g = new Game({ seed });
+      const g = new Game({ seed, config: { mode: seed % 2 ? 'fanjing' : 'bojing' } });
       g.startHand();
       let guard = 0;
       while (g.phase !== 'end') {
