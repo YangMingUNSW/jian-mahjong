@@ -74,6 +74,11 @@ async function show(events: GameEvent[]) {
         view.callout(e.seat, e.zimo ? '自摸' : e.qiangGang ? '抢杠' : '胡', 'hu');
         view.fxHu(e.seat, e.tile);
         sfx('hu');
+        // 镜头推到胡牌那家时就摊牌，特写里能看到胡的那手牌
+        setTimeout(() => {
+          view.lastDiscard = null;
+          view.render(game, { reveal: true });
+        }, 450);
         wait = Math.max(wait, 2400);
         break;
       case 'end':
