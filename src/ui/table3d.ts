@@ -24,6 +24,7 @@ const ME_Z = 12.55;
 const RIVER_Z = 3.75;
 const TILT = 0.42;
 const ME = 1.2; // 自己的手牌放大一点
+const ME_COMPACT = 1.65; // 手机上再大一点，手指好点
 const QUALITY_KEY = 'jian-mahjong-quality';
 const WINDS = ['东', '南', '西', '北'];
 
@@ -141,6 +142,9 @@ export class Table3D {
   readonly ready: Promise<void>;
   onPick: ((t: TileId) => void) | null = null;
   high: boolean;
+  /** 手机横屏：自己的手牌放大，省电画质也按高一点的分辨率渲染 */
+  private compact = false;
+  private meScale = ME;
   private scene = new THREE.Scene();
   private camera = new THREE.PerspectiveCamera(36, 16 / 9, 1, 260);
   private room: Room;
@@ -174,7 +178,9 @@ export class Table3D {
   private ray = new THREE.Raycaster();
 
   constructor(host: HTMLElement) {
-    this.high = localStorage.getItem(QUALITY_KEY) !== 'low';
+    // 没选过画质时：电脑默认高画质，手机默认省电
+    const q = localStorage.getItem(QUALITY_KEY);
+    this.high = q ? q !== 'low' : !(matchMedia('(pointer: coarse)').matches && Math.min(innerWidth, innerHeight) < 560);
     // WebGPU 渲染器；浏览器不支持 WebGPU 时它自己退回 WebGL 2
     const r = new THREE.WebGPURenderer({ antialias: false, powerPreference: 'high-performance' });
     r.toneMapping = THREE.ACESFilmicToneMapping;
@@ -375,7 +381,7 @@ export class Table3D {
       const pos = (seat - human + 4) % 4;
       const pl2 = g.players[seat];
       const me = seat === human;
-      const s = me ? ME : 1;
+      const s = me ? this.meScale : 1;
       const hz = me ? ME_Z : HAND_Z;
       const step = (TW + GAP) * s;
       const drawn = g.phase === 'turn' && g.turn === seat && g.lastDrawn !== null && pl2.hand.includes(g.lastDrawn)
@@ -798,7 +804,7 @@ export class Table3D {
     const h = innerHeight;
     const dpr = devicePixelRatio || 1;
     // 高画质至少按 2560×1440 的像素量渲染（屏幕小就超采样），抗锯齿交给时间抗锯齿
-    const pr = this.high ? Math.min(2, Math.max(dpr, Math.sqrt(3.7e6 / (w * h)))) : Math.min(dpr, 1.25);
+    const pr = this.high ? Math.min(2, Math.max(dpr, Math.sqrt(3.7e6 / (w * h)))) : Math.min(dpr, this.compact ? 2 : 1.25);
     this.renderer.setPixelRatio(pr);
     this.renderer.setSize(w, h);
     this.post.setSize(w, h, pr);
@@ -810,6 +816,14 @@ export class Table3D {
     this.camera.aspect = aspect;
     this.camera.updateProjectionMatrix();
     this.wake(150);
+  }
+
+  setCompact(on: boolean) {
+    if (on === this.compact) return;
+    this.compact = on;
+    this.meScale = on ? ME_COMPACT : ME;
+    this.resize();
+    if (this.lastSync) this.sync(this.lastSync.g, { ...this.lastSync.o, stage: undefined });
   }
 
   setQuality(high: boolean) {

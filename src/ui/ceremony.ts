@@ -7,7 +7,7 @@ import { snd } from './sound';
 import type { Table3D } from './table3d';
 import { faceSvg } from './tileface';
 
-// 结算演出，都是盖在 3D 牌桌上面的网页元素（舞台坐标 1280 × 720）：
+// 结算演出，都是盖在 3D 牌桌上面的网页元素（舞台坐标，电脑上是 1280 × 720）：
 // 胡牌——摊开的手牌、毛笔大字、一个个盖上去的印章、一条条算分、总分滚上去，铜钱从输家飞到赢家；
 // 精分——各家亮出来的精上面标分数，冲关、霸王精盖章放特效，铜钱飞过去。
 
@@ -15,6 +15,8 @@ export interface CeremonyHost {
   stage: HTMLElement;
   table: Table3D;
   scale(): number;
+  /** 舞台的逻辑宽高 */
+  size(): { w: number; h: number };
   posOf(seat: Seat): number;
   /** 名牌中心（舞台坐标） */
   plateCenter(seat: Seat): { x: number; y: number };
@@ -38,9 +40,9 @@ function div(cls: string, html = ''): HTMLDivElement {
 const sum = (a: number[]) => a.reduce((x, y) => x + y, 0);
 
 /** 背景里飘的光点和（四档）鞭炮纸屑，画在一张画布上 */
-function sky(canvas: HTMLCanvasElement, T: Tier): () => void {
-  canvas.width = 1280;
-  canvas.height = 720;
+function sky(canvas: HTMLCanvasElement, T: Tier, W: number, H: number): () => void {
+  canvas.width = W;
+  canvas.height = H;
   const x = canvas.getContext('2d')!;
   const dot = document.createElement('canvas');
   dot.width = dot.height = 32;
@@ -53,10 +55,10 @@ function sky(canvas: HTMLCanvasElement, T: Tier): () => void {
   d.fillRect(0, 0, 32, 32);
   const R = Math.random;
   const motes = Array.from({ length: [0, 24, 60, 110, 130][T] }, () => ({
-    x: R() * 1280, y: 300 + R() * 520, vy: -(18 + R() * 46), s: 6 + R() * 14, ph: R() * 6.28,
+    x: R() * W, y: H * 0.4 + R() * H * 0.72, vy: -(18 + R() * 46), s: 6 + R() * 14, ph: R() * 6.28,
   }));
   const paper = Array.from({ length: T >= 4 ? 150 : 0 }, () => ({
-    x: R() * 1280, y: -R() * 760, vy: 70 + R() * 90, vx: (R() - 0.5) * 50, rot: R() * 6.28, vr: (R() - 0.5) * 9,
+    x: R() * W, y: -R() * (H + 40), vy: 70 + R() * 90, vx: (R() - 0.5) * 50, rot: R() * 6.28, vr: (R() - 0.5) * 9,
     w: 6 + R() * 5, h: 11 + R() * 8, red: R() < 0.78, ph: R() * 6.28,
   }));
   let last = performance.now();
@@ -65,14 +67,14 @@ function sky(canvas: HTMLCanvasElement, T: Tier): () => void {
     if (!alive) return;
     const dt = Math.min(0.05, (now - last) / 1000);
     last = now;
-    x.clearRect(0, 0, 1280, 720);
+    x.clearRect(0, 0, W, H);
     x.globalCompositeOperation = 'lighter';
     for (const m of motes) {
       m.y += m.vy * dt;
       m.x += Math.sin(now / 900 + m.ph) * 12 * dt;
       if (m.y < -20) {
-        m.y = 740;
-        m.x = R() * 1280;
+        m.y = H + 20;
+        m.x = R() * W;
       }
       x.globalAlpha = 0.35 + 0.35 * Math.sin(now / 260 + m.ph);
       x.drawImage(dot, m.x - m.s / 2, m.y - m.s / 2, m.s, m.s);
@@ -83,9 +85,9 @@ function sky(canvas: HTMLCanvasElement, T: Tier): () => void {
       p.y += p.vy * dt;
       p.x += (p.vx + Math.sin(now / 500 + p.ph) * 30) * dt;
       p.rot += p.vr * dt;
-      if (p.y > 740) {
+      if (p.y > H + 20) {
         p.y = -20;
-        p.x = R() * 1280;
+        p.x = R() * W;
       }
       const flip = Math.cos(p.rot * 0.8 + p.ph);
       x.save();
@@ -162,7 +164,8 @@ export class Ceremony {
     root.append(div('ws-dim'), div('ws-rays'), canvas);
     const body = div('ws-body');
     root.appendChild(body);
-    const stopSky = sky(canvas, T);
+    const { w: sw, h: sh } = h.size();
+    const stopSky = sky(canvas, T, sw, sh);
 
     // 谁胡了
     const how = hu.zimo ? '自摸' : hu.qiangGang ? '抢杠胡' : '胡牌';

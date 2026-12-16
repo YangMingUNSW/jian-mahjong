@@ -9,14 +9,18 @@ html, body {
   user-select: none;
   -webkit-user-select: none;
   -webkit-tap-highlight-color: transparent;
+  -webkit-touch-callout: none;
+  touch-action: manipulation;
+  overscroll-behavior: none;
 }
 
 #app { position: fixed; inset: 0; }
 
 .gl { position: fixed; inset: 0; }
-.gl canvas { display: block; width: 100%; height: 100%; touch-action: manipulation; }
+.gl canvas { display: block; width: 100%; height: 100%; touch-action: none; }
 
-/* 网页层盖在 3D 上面，只有按钮和弹窗接收点击，其余点击穿透给 3D 牌桌 */
+/* 网页层盖在 3D 上面，只有按钮和弹窗接收点击，其余点击穿透给 3D 牌桌。
+   宽高由脚本按屏幕设（桌面 16:9 是 1280 × 720），里面的位置写成按 720 高算的比例，--k 是舞台高 / 720 */
 .stage {
   position: absolute;
   left: 50%;
@@ -81,10 +85,10 @@ html, body {
   font-size: 14px;
   transition: box-shadow .2s, border-color .2s;
 }
-.plate[data-pos="0"] { left: 18px; top: 604px; }
-.plate[data-pos="1"] { left: 1116px; top: 250px; }
-.plate[data-pos="2"] { left: 862px; top: 10px; }
-.plate[data-pos="3"] { left: 16px; top: 250px; }
+.plate[data-pos="0"] { left: 18px; top: calc(100% * 604 / 720); }
+.plate[data-pos="1"] { right: 14px; top: calc(100% * 250 / 720); }
+.plate[data-pos="2"] { left: calc(50% + 222px * var(--k, 1)); top: 10px; }
+.plate[data-pos="3"] { left: 16px; top: calc(100% * 250 / 720); }
 .plate.turn { border-color: #ffd36b; box-shadow: 0 0 18px rgba(255,196,80,.7), inset 0 1px 0 rgba(255,236,190,.22); }
 .plate .r1 { display: flex; align-items: center; gap: 6px; }
 .plate .wind { font-family: KaiTi, STKaiti, "Kaiti SC", serif; font-size: 18px; font-weight: 800; color: #ffd772; }
@@ -101,7 +105,7 @@ html, body {
 .actions {
   position: absolute;
   right: 40px;
-  top: 498px;
+  top: calc(100% * 498 / 720);
   display: flex;
   gap: 10px;
   justify-content: flex-end;
@@ -134,8 +138,8 @@ html, body {
 
 .hint {
   position: absolute;
-  left: 640px;
-  top: 528px;
+  left: 50%;
+  top: calc(100% * 528 / 720);
   transform: translateX(-50%);
   color: #ffe08a;
   font-size: 15px;
@@ -145,7 +149,25 @@ html, body {
   pointer-events: none;
 }
 
-.menu { position: absolute; right: 12px; top: 10px; display: flex; gap: 6px; }
+.menu { position: absolute; right: 12px; top: 10px; z-index: 6; }
+.menu .ml {
+  display: none;
+  position: absolute;
+  right: 0;
+  top: calc(100% + 6px);
+  flex-direction: column;
+  gap: 2px;
+  padding: 5px;
+  border-radius: 12px;
+  border: 1px solid rgba(214,178,104,.45);
+  background: rgba(14,11,8,.95);
+  box-shadow: 0 8px 24px rgba(0,0,0,.55);
+}
+.menu.open .ml { display: flex; animation: pop .16s ease-out; }
+.menu .ml button { border-color: transparent; background: transparent; white-space: nowrap; text-align: center; }
+.menu .ml button:hover { background: rgba(255,214,120,.12); }
+.menu .mt { width: 34px; height: 28px; padding: 0; font-size: 16px; line-height: 1; }
+.menu.open .mt { border-color: #ffd36b; color: #ffe08a; }
 .menu button {
   padding: 3px 9px;
   border-radius: 8px;
@@ -260,14 +282,16 @@ html, body {
   font-weight: 700;
 }
 .jingbox .t { width: 30px; height: 41px; }
+.jingbox .upj { display: contents; }
+.jingbox.play .mode, .jingbox.play .upj { display: none; }
 .jingbox .t.jz::after, .jingbox .t.jf::after { font-size: 9px; line-height: 12px; right: -3px; top: -4px; }
 .jingbox .lbl.up { margin-left: 8px; color: #9fc3b3; }
 .jingbox .mode { margin-right: 6px; padding: 1px 8px; border-radius: 8px; background: #c28a00; color: #fff; font-size: 12px; }
 
 .banner {
   position: absolute;
-  left: 640px;
-  top: 150px;
+  left: 50%;
+  top: calc(100% * 150 / 720);
   transform: translate(-50%, -12px);
   opacity: 0;
   transition: opacity .25s, transform .25s;
@@ -354,8 +378,8 @@ html, body {
 
 .tingpanel {
   position: absolute;
-  left: 640px;
-  top: 520px;
+  left: 50%;
+  top: calc(100% * 520 / 720);
   transform: translate(-50%, -100%);
   display: none;
   padding: 8px 12px 10px;
@@ -394,7 +418,7 @@ html, body {
 .tingchip {
   position: absolute;
   left: 18px;
-  top: 560px;
+  top: calc(100% * 560 / 720);
   display: none;
   align-items: baseline;
   gap: 6px;
@@ -433,11 +457,11 @@ html, body {
   backdrop-filter: blur(2px);
 }
 .winshow.t4 .ws-dim { background: radial-gradient(ellipse 70% 60% at 50% 42%, rgba(80,14,6,.6), rgba(12,0,0,.88)); }
-.winshow .ws-sky { position: absolute; inset: 0; width: 1280px; height: 720px; pointer-events: none; }
+.winshow .ws-sky { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
 .winshow .ws-rays {
   position: absolute;
-  left: 640px;
-  top: 190px;
+  left: 50%;
+  top: calc(100% * 190 / 720);
   width: 1500px;
   height: 1500px;
   margin: -750px 0 0 -750px;
@@ -611,3 +635,68 @@ html, body {
 .jlabel.bawang { border-color: #ff8a5a; box-shadow: 0 0 30px rgba(255,110,60,.8), 0 6px 16px rgba(0,0,0,.5); }
 .jlabel.bawang .pts { font-size: 36px; color: #ffcf7a; }
 .jlabel .bao { font-size: 13px; color: #ffb3a0; }
+
+/* ---------- 手机 ---------- */
+
+.safe-probe {
+  position: fixed;
+  left: 0;
+  top: 0;
+  visibility: hidden;
+  pointer-events: none;
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+}
+
+/* 竖着拿手机：提示横过来 */
+.rotate-tip {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  display: none;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  background: radial-gradient(ellipse at 50% 40%, #1d3a2f, #07120e 75%);
+  color: #f3e6c4;
+  text-align: center;
+}
+.rotate-tip b { font: 400 34px/1.2 "JM Brush", KaiTi, STKaiti, serif; color: #ffd772; letter-spacing: 4px; }
+.rotate-tip span { font-size: 14px; color: #bcd3c8; }
+.rotate-tip .ph {
+  width: 54px;
+  height: 92px;
+  margin-bottom: 18px;
+  border: 3px solid #ffd772;
+  border-radius: 10px;
+  box-shadow: 0 0 18px rgba(255,200,90,.35);
+  animation: rotph 2.4s ease-in-out infinite;
+}
+@keyframes rotph { 0%, 18% { transform: rotate(0); } 48%, 82% { transform: rotate(-90deg); } 100% { transform: rotate(0); } }
+@media (orientation: portrait) and (pointer: coarse) and (max-width: 600px) {
+  .rotate-tip { display: flex; }
+}
+
+/* 手机横屏（紧凑模式）：舞台逻辑高度 500，字和按钮在屏幕上相对大了一截；再调大几处小字，大字收一点 */
+.compact .menu .mt { width: 46px; height: 40px; font-size: 22px; border-radius: 10px; }
+.compact .menu .ml button { font-size: 17px; padding: 8px 18px; border-radius: 9px; }
+.compact .hint { font-size: 18px; }
+.compact .jingbox { padding: 5px 10px; }
+.compact .tingchip { top: auto; bottom: calc(100% * 116 / 720 + 8px); font-size: 24px; }
+.compact .tingchip small { font-size: 15px; }
+.compact .tingpanel { font-size: 16px; padding: 8px 14px 10px; }
+.compact .tingpanel .th { font-size: 18px; }
+.compact .tingpanel .t { width: 40px; height: 54px; }
+.compact .tingpanel .left, .compact .tingpanel .tags, .compact .tingpanel .pts { font-size: 15px; }
+.compact .banner .b1 { font-size: 24px; }
+.compact .banner .b2 { font-size: 17px; }
+.compact .callout b { font-size: 84px; }
+.compact .callout.hu b { font-size: 124px; }
+.compact .callout.hu.t3 b { font-size: 138px; }
+.compact .callout.hu.t4 b { font-size: 152px; }
+.compact .callout.bo b, .compact .callout.plain b { font-size: 64px; }
+.compact .callout.small b { font-size: 34px; }
+.compact .callout .rays { width: 600px; height: 600px; }
+.compact .ws-body { zoom: .7; }
+.compact .winshow .ws-rays { width: 1100px; height: 1100px; margin: -550px 0 0 -550px; }
+.compact .panel { max-height: calc(100% - 16px); touch-action: pan-y; }
