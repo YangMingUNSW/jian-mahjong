@@ -104,8 +104,10 @@ html, body {
 
 .actions {
   position: absolute;
-  right: 40px;
-  top: calc(100% * 498 / 720);
+  right: 20px;
+  bottom: calc(100% * 160 / 720);
+  max-width: calc(100% - 40px);
+  flex-wrap: wrap;
   display: flex;
   gap: 10px;
   justify-content: flex-end;
@@ -332,14 +334,100 @@ html, body {
   color: #fff;
   box-shadow: 0 18px 60px rgba(0,0,0,.65), inset 0 1px 0 rgba(255,236,190,.14);
 }
-.panel h1 { margin: 6px 0 0; font-size: 56px; text-align: center; font-family: KaiTi, STKaiti, "Kaiti SC", serif; color: #ffe08a; letter-spacing: 8px; }
 .panel h2 { margin: 0 0 12px; font-size: 26px; color: #ffe08a; }
 .panel h2.me { color: #ffb74d; }
-.panel .tag { text-align: center; color: #cfe3d9; margin: 4px 0 14px; letter-spacing: 4px; }
 .panel p { line-height: 1.7; margin: 8px 0; font-size: 15px; color: #e6f0eb; }
-.panel .saved { color: #ffe08a; }
 .panel .foot { display: flex; justify-content: center; gap: 16px; margin-top: 16px; }
-.panel .start { padding: 0 30px; }
+/* 开局 */
+.lobby {
+  background: radial-gradient(ellipse at 50% 42%, rgba(21,62,44,.19), rgba(5,12,10,.78));
+}
+.welcome {
+  position: relative;
+  width: 790px;
+  padding: 52px 44px 26px;
+  margin-top: 46px;
+  text-align: center;
+  border: 1px solid #dab880;
+  border-radius: 18px;
+  background: radial-gradient(ellipse at top, #205749, #0d302a 65%, #0c2422);
+  box-shadow: inset 0 0 0 6px #102f29, inset 0 0 0 7px #a78e5866, 0 22px 64px #0009;
+  color: #f6ebce;
+}
+.crest {
+  position: absolute;
+  top: -50px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  filter: drop-shadow(0 8px 8px #00171099);
+}
+.crest .t {
+  width: 57px;
+  height: 77px;
+  padding: 3px;
+  border-radius: 8px;
+  box-shadow: inset 0 0 0 2px #f8eed6, 0 4px 0 #c1ab84, 0 9px 0 #21835d, 0 11px 0 #0a412d;
+}
+.crest .t:first-child { transform: translate(2px, 9px) rotate(-15deg); }
+.crest .t:last-child { transform: translate(-2px, 9px) rotate(15deg); }
+.crest .t:nth-child(2) { z-index: 1; transform: translateY(-5px); }
+.welcome h1 {
+  font: bold 68px/1.15 KaiTi, STKaiti, "Kaiti SC", serif;
+  letter-spacing: .13em;
+  margin: 0 0 0 .13em;
+  color: #ffe4a1;
+  text-shadow: 0 3px 0 #754d22, 0 6px 16px #001d15;
+}
+.welcome .tag { display: flex; align-items: center; justify-content: center; gap: 18px; margin: 10px 0 26px; letter-spacing: .24em; }
+.welcome .tag::before, .welcome .tag::after { content: ""; width: 85px; height: 1px; background: linear-gradient(90deg, transparent, #dab880); }
+.welcome .tag::after { transform: rotate(180deg); }
+.modes { display: flex; gap: 18px; }
+.welcome button {
+  flex: 1;
+  font: inherit;
+  padding: 18px 8px;
+  border-radius: 12px;
+  border: 1px solid #b79561;
+  color: #ffe3a0;
+  background: linear-gradient(155deg, #236151, #143f36);
+  box-shadow: inset 0 1px 0 #fffae726, 0 4px 0 #082520, 0 5px 10px #0003;
+  cursor: pointer;
+}
+.welcome strong { font-size: 29px; letter-spacing: .08em; }
+.modes span { display: block; color: #deede4; font-size: 17px; line-height: 1.65; margin-top: 6px; }
+.welcome .resume, .welcome:not(:has(.resume)) [data-mode="fanjing"] {
+  color: #502e13;
+  background: linear-gradient(150deg, #ffedba, #e9bb6a);
+  border-color: #fff1ba;
+  box-shadow: 0 4px 0 #966527, 0 6px 12px #0004;
+}
+.welcome:not(:has(.resume)) [data-mode="fanjing"] span { color: #614123; }
+.welcome .resume { display: flex; width: 100%; align-items: center; gap: 14px; margin-bottom: 18px; padding: 12px 20px; }
+.resume strong { font-size: 23px; }
+.resume span:last-child { margin-left: auto; font-variant-numeric: tabular-nums; }
+.welcome button:hover { filter: brightness(1.09); }
+.welcome button:active { transform: translateY(2px); }
+.welcome label { display: inline-flex; align-items: center; gap: 10px; margin-top: 15px; min-height: 44px; font-size: 18px; cursor: pointer; }
+.welcome input { width: 20px; height: 20px; accent-color: #ffdb89; margin: 0; }
+.welcome label span { color: #b5cfc5; font-size: 16px; }
+.welcome [role=status] { position: absolute; bottom: 29px; left: 0; width: 100%; font-size: 19px; color: #ffe3a0; }
+.lobby[inert] label { visibility: hidden; }
+.compact .welcome { padding: 40px 32px 12px; margin-top: 38px; }
+.compact .welcome h1 { font-size: 54px; }
+.compact .welcome .tag { margin: 6px 0 15px; }
+.compact .crest { transform: translateX(-50%) scale(.78); }
+.compact .modes button { padding: 10px 4px; }
+.compact .modes span { font-size: 18px; }
+.compact .welcome label { margin-top: 10px; }
+.compact .welcome [role=status] { bottom: 21px; }
+
+.panel:has(.confirm) { width: 520px; text-align: center; }
+.panel .confirm { font-size: 18px; }
+.panel:has(.choose-hu) { width: 590px; text-align: center; }
+.choose-hu + .foot { flex-direction: column; gap: 12px; }
+.choose-hu + .foot button { justify-content: center; min-height: 52px; font-size: 21px; }
+.choose-hu + .foot .primary { color: #442702; background: linear-gradient(#ffe6ad, #e4ae58); }
 .win-hand { display: flex; align-items: flex-end; gap: 2px; flex-wrap: wrap; margin-bottom: 10px; }
 .win-hand .t { width: 40px; height: 55px; }
 .win-hand .t.win { box-shadow: 0 0 0 3px #ff7a59, 0 0 14px rgba(255,122,89,.9); }
@@ -392,7 +480,7 @@ html, body {
   pointer-events: none;
 }
 .tingpanel.show { display: block; animation: pop .18s ease-out; }
-.tingpanel .th { color: #ffe08a; font-size: 14px; margin-bottom: 6px; white-space: nowrap; }
+.tingpanel .th { display: flex; justify-content: space-between; align-items: center; gap: 12px; color: #ffe08a; font-size: 14px; margin-bottom: 6px; white-space: nowrap; }
 .tingpanel .th b { color: #ffb84d; }
 .tingpanel .ws { display: flex; gap: 6px; align-items: stretch; }
 .tingpanel .w {
@@ -413,7 +501,24 @@ html, body {
 .tingpanel .pts { font-size: 12px; color: #dfe7e3; line-height: 1.4; white-space: nowrap; }
 .tingpanel .pts b { color: #ffd772; }
 .tingpanel .no { color: #9fb3aa; }
-.tingpanel .more { align-self: center; color: #cfd8d3; padding: 0 6px; white-space: nowrap; }
+.tingpanel .pager { display: flex; align-items: center; gap: 10px; font-variant-numeric: tabular-nums; }
+.tingpanel button {
+  pointer-events: auto;
+  width: 48px;
+  height: 40px;
+  border: 1px solid #b79b62;
+  border-radius: 9px;
+  background: #27473c;
+  color: #ffe08a;
+  font: bold 28px/1 system-ui;
+  cursor: pointer;
+}
+.tingpanel button:active { background: #486d58; }
+.tingpanel .ws .w { flex: 1 0 auto; }
+.actions:not(:empty) ~ .tingpanel { top: calc(100% * 450 / 720); }
+.actions:not(:empty) ~ .hint { top: calc(100% * 456 / 720); }
+.hint:not(:empty) { border-radius: 8px; background: #100f0bcc; padding: 3px 12px; }
+.plate:empty, .jingbox:empty, .stage:has(.lobby) .menu { display: none; }
 
 .tingchip {
   position: absolute;
@@ -678,11 +783,22 @@ html, body {
 }
 
 /* 手机横屏（紧凑模式）：舞台逻辑高度 500，字和按钮在屏幕上相对大了一截；再调大几处小字，大字收一点 */
+.compact .plate[data-pos="0"] {
+  top: auto;
+  bottom: 10px;
+  left: 10px;
+  width: clamp(96px, calc(50% - 336px), 150px);
+  padding: 5px 8px;
+}
+.compact .plate[data-pos="0"] .badge.bo { padding: 0 3px; }
 .compact .menu .mt { width: 46px; height: 40px; font-size: 22px; border-radius: 10px; }
 .compact .menu .ml button { font-size: 17px; padding: 8px 18px; border-radius: 9px; }
+.compact .actions { gap: 6px; }
+.compact .actions .btn { min-height: 50px; padding: 6px 12px; }
+.compact .actions .lb small { font-size: 14px; }
 .compact .hint { font-size: 18px; }
 .compact .jingbox { padding: 5px 10px; }
-.compact .tingchip { top: auto; bottom: calc(100% * 116 / 720 + 8px); font-size: 24px; }
+.compact .tingchip { top: auto; bottom: 102px; font-size: 24px; }
 .compact .tingchip small { font-size: 15px; }
 .compact .tingpanel { font-size: 16px; padding: 8px 14px 10px; }
 .compact .tingpanel .th { font-size: 18px; }

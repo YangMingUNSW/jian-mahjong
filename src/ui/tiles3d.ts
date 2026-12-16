@@ -31,7 +31,7 @@ export const FACE_H = TH - 2 * B;
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type N = any;
 
-export const enum Glow { None = 0, Jing = 1, Sel = 2 }
+export const enum Glow { None = 0, Jing = 1, Sel = 2, Match = 3 }
 
 /** 每张牌自己的值：随机种子（色差、磨损）和发光状态 */
 const seed: N = uniform(0).onObjectUpdate(({ object }) => object?.userData.seed ?? 0);
@@ -107,7 +107,8 @@ function glowNode(): N {
   const jing = color(new THREE.Color('#ffb43a').multiplyScalar(2.6)).mul(k.mul(breath))
     .add(color(new THREE.Color('#ff9d1f').multiplyScalar(0.05)));
   const sel = color(new THREE.Color('#fff0c8').multiplyScalar(1.1)).mul(k);
-  return select(glow.equal(1), jing, select(glow.equal(2), sel, vec3(0)));
+  const match = color('#49ffdb').mul(k.mul(2.2).add(0.34));
+  return select(glow.equal(1), jing, select(glow.equal(2), sel, select(glow.equal(3), match, vec3(0))));
 }
 
 /** 棱边：平面上是 0，倒圆的地方往 1 走 */
@@ -129,14 +130,14 @@ export interface TileParts {
 export class TileKit {
   readonly body = bodyGeometry();
   readonly faceGeo = faceGeometry();
-  readonly badgeGeo = new THREE.PlaneGeometry(0.4, 0.4);
+  readonly badgeGeo = new THREE.PlaneGeometry(0.48, 0.48);
   readonly matBody: THREE.MeshPhysicalNodeMaterial;
   readonly faces: THREE.MeshPhysicalNodeMaterial[] = [];
   readonly badges: THREE.MeshBasicMaterial[];
   readonly ready: Promise<void>;
   private next = 0;
 
-  constructor() {
+  constructor(faceWidth: number) {
     const wear = wearMap();
     // 牌身：按深度分象牙白和翡翠绿；磨损贴图按位置铺，跟着牌走，每张牌错开一点
     const wearAt: N = texture(wear, positionLocal.xy.add(positionLocal.zz.mul(vec2(0.37, 0.61))).mul(0.9)
@@ -168,15 +169,14 @@ export class TileKit {
       reflective(f, 0.3, 0.07);
       this.faces.push(f);
     }
-    this.ready = faceMaps(16, FACE_W, FACE_H).then(maps => {
+    this.ready = faceMaps(16, FACE_W, FACE_H, faceWidth).then(maps => {
       maps.forEach((m, k) => {
         const f = this.faces[k];
         f.color.set('#ffffff');
         f.map = m.map;
         f.normalMap = m.normal;
         f.clearcoatNormalMap = m.normal;
-        f.roughness = 1;
-        f.roughnessMap = m.rough;
+        f.roughnessNode = texture(m.normal).a;
         f.needsUpdate = true;
       });
     });
@@ -193,7 +193,7 @@ export class TileKit {
     // 每张牌一个固定的随机种子（色差、磨损的位置）
     body.userData.seed = face.userData.seed = (this.next++ * 0.6180339887) % 1 * 100;
     const badge = new THREE.Mesh(this.badgeGeo, this.badges[0]);
-    badge.position.set(0.29, 0.47, TD / 2 + 0.006);
+    badge.position.set(0.31, 0.5, TD / 2 + 0.006);
     badge.visible = false;
     root.add(body, face, badge);
     return { root, body, face, badge, glow: Glow.None };

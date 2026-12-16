@@ -1,6 +1,8 @@
 import './style.css';
+import { readLocal, writeLocal } from './storage';
 import { aiClaim, aiTurn } from './ai/ai';
 import { MODE_NAME, Mode } from './engine/config';
+import { beginHand, nextHand, readSave, Saved } from './session';
 import { Action, ClaimOptions, Game, GameEvent, Ting } from './engine/game';
 import { Kind, kindName, kindOf, TileId } from './engine/tiles';
 import { huMoment, huStyle } from './ui/huStyle';
@@ -21,26 +23,17 @@ const AI_DELAY = 650;
 const TEACH = 2;
 let taught = 0;
 
-interface Saved { scores: number[]; dealer: number; handNo: number; mode?: Mode }
-
 const view = new View(document.getElementById('app')!);
 view.human = HUMAN;
 let game: Game;
-
-function load(): Saved | null {
-  try {
-    const s = JSON.parse(localStorage.getItem(SAVE_KEY) ?? 'null');
-    if (s && Array.isArray(s.scores) && s.scores.length === 4) return s as Saved;
-  } catch {
-    // 存档坏了就当没有
-  }
-  return null;
-}
+let saved: Saved;
+let saveFailed = false;
 
 function save() {
-  const dealer = game.result ? game.result.nextDealer : game.dealer;
-  const s: Saved = { scores: game.players.map(p => p.score), dealer, handNo: game.handNo, mode: game.config.mode };
-  localStorage.setItem(SAVE_KEY, JSON.stringify(s));
+  if (AUTO) return;
+  const ok = writeLocal(SAVE_KEY, JSON.stringify(saved));
+  if (!ok && !saveFailed) view.callout(null, '本局无法保存', 'small');
+  saveFailed = !ok;
 }
 
 const MELD_LABEL = { chi: '吃', peng: '碰', minggang: '杠', bugang: '杠', angang: '暗杠' } as const;
@@ -79,7 +72,7 @@ async function show(events: GameEvent[]) {
           wait = Math.max(wait, 600);
         } else {
           // 杠：明杠（含补杠）金色，暗杠紫色，杠精更亮
-          const jingGang = t === 'angang' && game.isWild(e.meld.tiles[0]);
+          const jingGang = game.isWild(e.meld.tiles[0]);
           const kind = jingGang ? 'jing' : t === 'angang' ? 'an' : 'ming';
           view.callout(e.seat, jingGang ? '杠精' : MELD_LABEL[t], `gang ${kind}`);
           view.fxGang(e.meld.tiles, kind);
@@ -114,7 +107,33 @@ async function show(events: GameEvent[]) {
 }
 
 async function play(seat: number, a: Action) {
-  await show(game.act(seat, a));
+  const events = game.act(seat, a);
+  if (game.result) saved = nextHand(game);
+  else saved.active!.moves.push([seat, a]);
+  save();
+  await show(events);
+}
+
+function huButtons(done: (a: Action) => void, claim?: ClaimOptions): Btn[] {
+  const choices = game.huChoices(HUMAN, claim);
+  const type = claim ? 'hu' : 'zimo';
+  const buttons: Btn[] = [{
+    label: !claim ? '自摸' : claim.rob ? '抢杠' : '胡',
+    cls: 'hu',
+    tiles: claim ? [kindOf(claim.tile)] : undefined,
+    sub: huSub(choices[0]),
+    onClick: () => done({ type }),
+  }];
+  if (choices.length > 1) {
+    buttons.push({
+      label: '选牌型',
+      onClick: async () => {
+        const chosen = await view.chooseHu(choices);
+        if (chosen) done({ type, shape: chosen.shape });
+      },
+    });
+  }
+  return buttons;
 }
 
 function humanTurn(): Promise<Action> {
@@ -141,10 +160,9 @@ function humanTurn(): Promise<Action> {
     for (const k of o.angang) {
       btns.push({ label: game.isWildKind(k) ? '杠精' : '暗杠', cls: 'gang', tiles: [k], onClick: () => done({ type: 'angang', kind: k }) });
     }
-    for (const k of o.bugang) btns.push({ label: '补杠', cls: 'gang', tiles: [k], onClick: () => done({ type: 'bugang', kind: k }) });
+    for (const k of o.bugang) btns.push({ label: game.isWildKind(k) ? '杠精' : '补杠', cls: 'gang', tiles: [k], onClick: () => done({ type: 'bugang', kind: k }) });
     if (o.canZimo) {
       // 能自摸也可以不胡：打一张出去接着等更大的
-      const zimo: Btn = { label: '自摸', cls: 'hu', sub: huSub(game.previewHu(HUMAN)), onClick: () => done({ type: 'zimo' }) };
       const pass: Btn = {
         label: '不胡',
         cls: 'pass',
@@ -153,7 +171,7 @@ function humanTurn(): Promise<Action> {
           view.setHint('不胡：选一张牌打出去，接着等');
         },
       };
-      view.setActions([zimo, ...btns, pass]);
+      view.setActions([...huButtons(done), ...btns, pass]);
     } else {
       view.setActions(btns);
     }
@@ -194,10 +212,8 @@ function humanClaim(o: ClaimOptions): Promise<Action> {
     };
     const k = kindOf(o.tile);
     const btns: Btn[] = [];
-    if (o.canHu) {
-      btns.push({ label: o.rob ? '抢杠' : '胡', cls: 'hu', tiles: [k], sub: huSub(game.previewHu(HUMAN, o)), onClick: () => done({ type: 'hu' }) });
-    }
-    if (o.canGang) btns.push({ label: '杠', cls: 'gang', tiles: [k], onClick: () => done({ type: 'minggang' }) });
+    if (o.canHu) btns.push(...huButtons(done, o));
+    if (o.canGang) btns.push({ label: game.isWildKind(k) ? '杠精' : '杠', cls: 'gang', tiles: [k], onClick: () => done({ type: 'minggang' }) });
     if (o.canPeng) btns.push({ label: '碰', cls: 'peng', tiles: [k], onClick: () => done({ type: 'peng' }) });
     for (const c of o.chi) {
       btns.push({ label: '吃', cls: 'chi', tiles: [...c, k].sort((a, b) => a - b), onClick: () => done({ type: 'chi', kinds: c }) });
@@ -219,14 +235,14 @@ async function step() {
       await play(s, await humanTurn());
     } else {
       await sleep(AI_DELAY);
-      await play(s, aiTurn(game, s));
+      await play(s, aiTurn(game, s, view.level));
     }
     return;
   }
   if (game.phase === 'claim') {
     for (const s of game.pendingSeats()) {
       if (s === HUMAN && !AUTO) continue;
-      await play(s, aiClaim(game, s, game.claimOptionsFor(s)!));
+      await play(s, aiClaim(game, s, game.claimOptionsFor(s)!, view.level));
       if (game.phase !== 'claim') return;
     }
     const o = game.claimOptionsFor(HUMAN);
@@ -236,22 +252,35 @@ async function step() {
 
 async function handLoop() {
   for (;;) {
-    view.lastDiscard = null;
     view.selected = null;
     view.setTing(null);
-    game.startHand();
-    // 上精分在开局演出里才到账
-    view.scoreHold = game.upperSettle!.delta;
-    view.render(game, { stage: 'wall', hideJing: true, jingShown: 0 });
-    view.table.sweepIn();
-    sfx('rise');
-    await sleep(2200);
-    await view.intro(game);
+    const resume = !!saved.active;
+    let hand;
+    try {
+      hand = beginHand(saved, g => view.table.prepareHand(g));
+    } catch (err) {
+      if (!resume) throw err;
+      if (!await view.confirm('这局没法恢复。保留上局总分，重新发牌吗？')) {
+        location.reload();
+        return;
+      }
+      delete saved.active;
+      continue;
+    }
+    game = hand.game;
+    saved.active = hand.active;
+    save();
+    view.lastDiscard = hand.lastDiscard;
+    if (resume) {
+      taught = hand.active.moves.filter(([seat, a]) => seat === HUMAN && a.type === 'discard').length;
+      await view.resumeHand(game);
+    } else {
+      await view.intro(game, !AUTO && view.quick);
+    }
     view.render(game);
     while (game.phase !== 'end') await step();
 
     const r = game.result!;
-    if (!AUTO) save();
     view.lastDiscard = null;
     view.render(game, { reveal: true });
     await view.settle(game, r, AUTO && !HOLD ? 2500 : 0);
@@ -269,28 +298,27 @@ view.onMenu = async what => {
     view.table.setQuality(!view.table.high);
     view.callout(null, view.table.high ? '画质：高' : '画质：省电', 'small');
   } else if (what === 'restart') {
-    if (await view.confirm('重新开始会把总分清零，确定吗？')) {
-      localStorage.removeItem(SAVE_KEY);
+    if (AUTO || await view.confirm('重新开始会清除当前牌局和总分，确定吗？')) {
+      if (!AUTO) writeLocal(SAVE_KEY, null);
       location.reload();
     }
   }
 };
 
 async function boot() {
-  const saved = load();
-  // 早期的存档没记玩法，那时只有博精规则
-  const savedMode = saved?.mode ?? 'bojing';
+  const previous = AUTO ? null : readSave(readLocal(SAVE_KEY));
   const autoMode: Mode = params.get('mode') === 'bojing' ? 'bojing' : 'fanjing';
-  const startInfo = saved ? { scores: saved.scores, mode: MODE_NAME[savedMode] } : null;
-  const [choice] = await Promise.all([AUTO ? autoMode : view.showStart(startInfo), view.table.ready]);
-  unlockAudio();
-  if (choice === 'continue' && saved) {
-    game = new Game({ scores: saved.scores, dealer: saved.dealer, config: { mode: savedMode } });
-    game.handNo = saved.handNo;
-  } else {
-    if (!AUTO) localStorage.removeItem(SAVE_KEY);
-    game = new Game({ config: { mode: choice === 'bojing' ? 'bojing' : 'fanjing' } });
+  const startInfo = previous ? {
+    scores: previous.scores, mode: MODE_NAME[previous.mode], handNo: previous.handNo, active: !!previous.active,
+  } : null;
+  const choice = AUTO ? autoMode : await view.showStart(startInfo);
+  if (AUTO) {
+    await view.table.ready;
+    unlockAudio();
   }
+  saved = choice === 'continue' && previous
+    ? previous
+    : nextHand(new Game({ config: { mode: choice === 'bojing' ? 'bojing' : 'fanjing' } }));
   await handLoop();
 }
 

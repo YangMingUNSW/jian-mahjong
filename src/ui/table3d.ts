@@ -1,3 +1,4 @@
+import { readLocal, writeLocal } from '../storage';
 import * as THREE from 'three/webgpu';
 import type { Game, Seat } from '../engine/game';
 import { Kind, kindOf, TileId } from '../engine/tiles';
@@ -22,8 +23,8 @@ const WALL_Z = 9.7;
 const HAND_Z = 12;
 const ME_Z = 12.55;
 const RIVER_Z = 3.75;
-const TILT = 0.42;
-const ME = 1.2; // 自己的手牌放大一点
+const TILT = 0.52;
+const ME = 1.32; // 自己的手牌放大一点
 const ME_COMPACT = 1.65; // 手机上再大一点，手指好点
 const QUALITY_KEY = 'jian-mahjong-quality';
 const WINDS = ['东', '南', '西', '北'];
@@ -93,7 +94,7 @@ export interface SyncOpts {
   selected?: TileId | null;
   lastDiscard?: TileId | null;
   /** wall：开局把 136 张牌码成牌墙（从桌面下升起来）；deal：从牌墙发到各家手里 */
-  stage?: 'wall' | 'deal';
+  stage?: 'wall' | 'deal' | 'quick';
   /** 结算精分：各家（按座位）要亮出来的精，悬在这家面前排成一排；jing 是算分用的正精、副精 */
   spot?: { tiles: TileId[][]; jing: [Kind, Kind] };
 }
@@ -179,8 +180,9 @@ export class Table3D {
 
   constructor(host: HTMLElement) {
     // 没选过画质时：电脑默认高画质，手机默认省电
-    const q = localStorage.getItem(QUALITY_KEY);
-    this.high = q ? q !== 'low' : !(matchMedia('(pointer: coarse)').matches && Math.min(innerWidth, innerHeight) < 560);
+    const q = readLocal(QUALITY_KEY);
+    const phone = matchMedia('(pointer: coarse)').matches && Math.min(innerWidth, innerHeight) < 560;
+    this.high = q ? q !== 'low' : !phone;
     // WebGPU 渲染器；浏览器不支持 WebGPU 时它自己退回 WebGL 2
     const r = new THREE.WebGPURenderer({ antialias: false, powerPreference: 'high-performance' });
     r.toneMapping = THREE.ACESFilmicToneMapping;
@@ -195,11 +197,13 @@ export class Table3D {
     this.room = new Room(sc, aniso);
     this.lightBase = { spot: this.room.spot.intensity, env: sc.environmentIntensity };
     this.fx = new Vfx(sc);
+    this.fx.setAmbient(this.high);
     this.fx.camera = this.camera;
     sc.add(this.fx.root, this.dice.root);
     this.dice.onHit = () => sfx('clack');
 
-    this.kit = new TileKit();
+    // 手机省电模式开局只生成 256 宽的牌面，两种画质共用到本次退出。
+    this.kit = new TileKit(phone && !this.high ? 256 : 512);
     for (let id = 0; id < 136; id++) {
       const parts = this.kit.make(kindOf(id));
       parts.body.userData.id = parts.face.userData.id = id;
@@ -229,11 +233,13 @@ export class Table3D {
     this.resize();
     addEventListener('resize', () => this.resize());
     // 自己判断"按下又在原地抬起"，不依赖浏览器合成的 click；不限按住多久，画面卡一下也不会吞掉点击
-    let down: { x: number; y: number } | null = null;
+    let down: { x: number; y: number; id: number } | null = null;
     r.domElement.addEventListener('pointerdown', e => {
-      down = { x: e.clientX, y: e.clientY };
+      down = e.isPrimary && e.button === 0 && this.picking ? { x: e.clientX, y: e.clientY, id: e.pointerId } : null;
     });
+    r.domElement.addEventListener('pointercancel', () => { down = null; });
     r.domElement.addEventListener('pointerup', e => {
+      if (down?.id !== e.pointerId) return;
       const d = down;
       down = null;
       if (!d || Math.hypot(e.clientX - d.x, e.clientY - d.y) > 14) return;
@@ -281,6 +287,10 @@ export class Table3D {
   }
 
   // ---------------- 牌墙 ----------------
+
+  prepareHand(g: Game) {
+    this.plan = this.makePlan(g);
+  }
 
   private makePlan(g: Game): Plan {
     const n = g.dice[0] + g.dice[1];
@@ -523,10 +533,10 @@ export class Table3D {
   }
 
   sync(g: Game, o: SyncOpts) {
-    if (o.stage === 'wall' || !this.plan || this.plan.handNo !== g.handNo) this.plan = this.makePlan(g);
+    if (!this.plan || this.plan.handNo !== g.handNo) this.prepareHand(g);
     this.lastSync = { g, o };
     const now = performance.now();
-    if (o.stage === 'wall') {
+    if (o.stage === 'wall' || o.stage === 'quick') {
       for (const t of this.tiles) {
         t.tgt = null;
         t.tw = null;
@@ -550,11 +560,14 @@ export class Table3D {
       if (to.pick) this.pickIds.add(t.id);
       const wild = to.spot !== undefined || (!o.hideJing && !to.hidden && !to.display && g.isWild(t.id));
       const sel = to.pick && t.id === o.selected;
-      this.kit.setGlow(t, wild ? Glow.Jing : sel ? Glow.Sel : Glow.None);
+      // 只标出公开的同牌，牌墙、暗杠和别人的暗手都不能透出提示。
+      const match = o.selected != null && !to.hidden && !to.pick && !to.display && kindOf(t.id) === kindOf(o.selected);
+      this.kit.setGlow(t, match ? Glow.Match : wild ? Glow.Jing : sel ? Glow.Sel : Glow.None);
       t.badge.visible = wild;
       if (wild) t.badge.material = this.kit.badges[to.spot ?? (kindOf(t.id) === g.jing[0] ? 0 : 1)];
       if (!t.tgt) {
-        const sp = to.spawn ?? SPAWN;
+        const sp = o.stage === 'quick' ? pose(to.p.clone().setY(to.p.y - 2), to.q, to.s) : to.spawn ?? SPAWN;
+        if (o.stage === 'quick') to.arc = 0;
         t.cur = pose(sp.p, sp.q, sp.s);
         this.apply(t);
         this.tween(t, to, now + (to.delay ?? 0) * 1000, true);
@@ -828,7 +841,7 @@ export class Table3D {
 
   setQuality(high: boolean) {
     this.high = high;
-    localStorage.setItem(QUALITY_KEY, high ? 'high' : 'low');
+    writeLocal(QUALITY_KEY, high ? 'high' : 'low');
     this.room.spot.castShadow = high;
     this.post.setQuality(high);
     this.fx.setAmbient(high);
@@ -957,10 +970,32 @@ export class Table3D {
     this.wake(600);
   }
 
-  /** 胡牌：镜头保持原来的角度推到胡的那张牌上，牌在画面正中，停 hold 毫秒再回来 */
-  focus(at: THREE.Vector3, hold = 1500) {
-    const look = at.clone().setY(0).multiplyScalar(0.8); // 往桌子中间偏一点，画面下半截不全是桌框
-    const cam = look.clone().add(this.camBase.clone().sub(this.lookBase).multiplyScalar(0.55));
+  /** 胡牌特写要看全手牌和副露。左右两家斜着看，减少牌在画面纵向占的空间。 */
+  private focus(hold: number) {
+    if (!this.lastSync) return;
+    const { g, o } = this.lastSync;
+    const winner = g.result?.hu?.winner;
+    if (winner === undefined) return;
+    const p = g.players[winner];
+    const ids = [...p.hand, ...p.melds.flatMap(m => m.tiles)];
+    const bounds = new THREE.Box3().setFromPoints(ids.map(t => this.tilePos(t)));
+    const look = bounds.getCenter(new THREE.Vector3());
+    const pos = (winner - o.human + 4) % 4;
+    const back = this.camBase.clone().sub(this.lookBase).normalize();
+    if (pos % 2) back.applyAxisAngle(Y, pos === 1 ? 0.92 : -0.92);
+    else look.z -= pos === 0 ? 2.6 : -2.6;
+    const right = Y.clone().cross(back).normalize();
+    const up = back.clone().cross(right);
+    const tan = Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2));
+    let distance = 19;
+    for (const id of ids) {
+      const rel = this.tilePos(id).sub(look);
+      const margin = this.tiles[id].tgt!.s * 1.1;
+      const w = (Math.abs(rel.dot(right)) + margin) / this.camera.aspect;
+      const h = Math.abs(rel.dot(up)) + margin;
+      distance = Math.max(distance, rel.dot(back) + Math.max(w, h) / (tan * 0.87));
+    }
+    const cam = look.clone().addScaledVector(back, distance);
     const tok = this.camToken + 1;
     void this.camMove(cam.sub(this.camBase), look.sub(this.lookBase), 480)
       .then(() => new Promise(r => setTimeout(r, hold)))
@@ -1085,7 +1120,7 @@ export class Table3D {
     const at = this.tilePos(tile);
     const T = st.tier;
     const has = (m: Motif) => st.motifs.includes(m);
-    this.focus(at, has('qixing') ? 700 : 900 + T * 300);
+    this.focus(has('qixing') ? 700 : 900 + T * 300);
     this.dim(T >= 3 ? 0.22 : 0.4, huMoment(st) + 300);
     if (from !== null) {
       const src = this.put(from, 0, 0.6, RIVER_Z + 2.2, Q_FLAT).p;

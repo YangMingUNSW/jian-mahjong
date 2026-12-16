@@ -29,18 +29,12 @@ function dataTex(c: HTMLCanvasElement, aniso = 1) {
   return t;
 }
 
-/** 高度图 → 切线空间法线图。高度 0..1，strength 越大越陡 */
-function normalMap(h: Float32Array, w: number, ht: number, strength: number, wrap: boolean): HTMLCanvasElement {
-  const [c, x] = canvas(w, ht);
-  const img = x.createImageData(w, ht);
+/** 直接生成线性数据，RGB 存刻槽法线，A 存粗糙度，避免画布预乘透明度改变法线。 */
+function normalMap(h: Float32Array, w: number, ht: number, strength: number, aniso: number) {
+  const bytes = new Uint8ClampedArray(w * ht * 4);
   const at = (i: number, j: number) => {
-    if (wrap) {
-      i = (i + w) % w;
-      j = (j + ht) % ht;
-    } else {
-      i = Math.min(w - 1, Math.max(0, i));
-      j = Math.min(ht - 1, Math.max(0, j));
-    }
+    i = Math.min(w - 1, Math.max(0, i));
+    j = Math.min(ht - 1, Math.max(0, j));
     return h[j * w + i];
   };
   for (let j = 0; j < ht; j++) {
@@ -49,15 +43,21 @@ function normalMap(h: Float32Array, w: number, ht: number, strength: number, wra
       const nx = -(at(i + 1, j) - at(i - 1, j)) * strength;
       const ny = (at(i, j + 1) - at(i, j - 1)) * strength;
       const l = Math.hypot(nx, ny, 1);
-      const k = (j * w + i) * 4;
-      img.data[k] = (nx / l * 0.5 + 0.5) * 255;
-      img.data[k + 1] = (ny / l * 0.5 + 0.5) * 255;
-      img.data[k + 2] = (1 / l * 0.5 + 0.5) * 255;
-      img.data[k + 3] = 255;
+      // DataTexture 默认从下往上读。
+      const k = ((ht - 1 - j) * w + i) * 4;
+      bytes[k] = (nx / l * 0.5 + 0.5) * 255;
+      bytes[k + 1] = (ny / l * 0.5 + 0.5) * 255;
+      bytes[k + 2] = (1 / l * 0.5 + 0.5) * 255;
+      bytes[k + 3] = (0.3 + 0.28 * (1 - h[j * w + i])) * 255;
     }
   }
-  x.putImageData(img, 0, 0);
-  return c;
+  const t = new THREE.DataTexture(new Uint8Array(bytes.buffer), w, ht);
+  t.generateMipmaps = true;
+  t.minFilter = THREE.LinearMipmapLinearFilter;
+  t.magFilter = THREE.LinearFilter;
+  t.anisotropy = aniso;
+  t.needsUpdate = true;
+  return t;
 }
 
 /** 画布的不透明度 → 高度（有墨的地方凹下去） */
@@ -80,14 +80,14 @@ async function svgImage(svg: string, w: number, h: number): Promise<HTMLImageEle
   return img;
 }
 
-export interface FaceMaps { map: THREE.Texture; normal: THREE.Texture; rough: THREE.Texture }
+export interface FaceMaps { map: THREE.Texture; normal: THREE.Texture }
 
 /**
  * 34 种牌面：象牙底色 + 图案，另配"刻进去"的法线图和粗糙度图（字比牌面略哑）。
  * 贴图只盖牌面平的那块（faceW × faceH），SVG 的 300×400 对应整张牌（宽 1），所以画得比画布大一圈。
  */
-export async function faceMaps(aniso: number, faceW: number, faceH: number): Promise<FaceMaps[]> {
-  const W = 512;
+export async function faceMaps(aniso: number, faceW: number, faceH: number, W: number): Promise<FaceMaps[]> {
+  const scale = W / 512;
   const H = Math.round((W * faceH) / faceW);
   const SW = Math.round(W / faceW);
   const SH = Math.round((SW * 4) / 3);
@@ -100,25 +100,14 @@ export async function faceMaps(aniso: number, faceW: number, faceH: number): Pro
     x.fillRect(0, 0, W, H);
     // 刻槽边上一圈淡淡的阴影，墨色显得陷进去
     x.globalAlpha = 0.3;
-    x.filter = 'brightness(0) blur(2px)';
-    x.drawImage(ink, 1.5, 2.5);
+    x.filter = `brightness(0) blur(${2 * scale}px)`;
+    x.drawImage(ink, 1.5 * scale, 2.5 * scale);
     x.filter = 'none';
     x.globalAlpha = 1;
     x.drawImage(ink, 0, 0);
     const map = colorTex(c, aniso);
-    const normal = dataTex(normalMap(engraveHeight(ink, 2.4), W, H, 3.2, false), aniso);
-    const [rc, rx] = canvas(W, H);
-    rx.fillStyle = '#000';
-    rx.fillRect(0, 0, W, H);
-    rx.filter = 'blur(1px)';
-    rx.drawImage(ink, 0, 0);
-    const d = rx.getImageData(0, 0, W, H);
-    for (let i = 0; i < W * H; i++) {
-      const v = (0.3 + 0.28 * (d.data[i * 4 + 3] / 255)) * 255;
-      d.data.set([v, v, v, 255], i * 4);
-    }
-    rx.putImageData(d, 0, 0);
-    return { map, normal, rough: dataTex(rc, aniso) };
+    const normal = normalMap(engraveHeight(ink, 2.4 * scale), W, H, 3.2 * scale, aniso);
+    return { map, normal };
   }));
 }
 
@@ -249,5 +238,5 @@ export function dieMaps(v: number) {
     x.arc(px, py, r, 0, Math.PI * 2);
     x.fill();
   }
-  return { map: colorTex(c, 4), normal: dataTex(normalMap(engraveHeight(ink, 3), S, S, 3, false), 4) };
+  return { map: colorTex(c, 4), normal: normalMap(engraveHeight(ink, 3), S, S, 3, 4) };
 }

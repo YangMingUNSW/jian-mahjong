@@ -2,22 +2,8 @@ import { Action, ClaimOptions, Game, PlayerState, Seat } from '../engine/game';
 import { shanten } from '../engine/hand';
 import { isHonorKind, Kind, kindOf, rankOf, TileId } from '../engine/tiles';
 
-// 电脑对手：按"离听牌还差几步（向听数）+ 能进张的牌有多少"选牌，
-// 博精按简单的规矩来：手里有两张以上精就博一张，只有一张精时，不影响牌型才博。
-
-/** 自己看得到的牌之外，每种牌还剩几张 */
-function unseen(g: Game, seat: Seat): number[] {
-  const c = new Array(34).fill(4);
-  const see = (t: TileId) => { c[kindOf(t)]--; };
-  for (const p of g.players) {
-    p.river.forEach(see);
-    p.melds.forEach(m => m.tiles.forEach(see));
-  }
-  g.players[seat].hand.forEach(see);
-  see(g.upperTile);
-  see(g.lowerTile);
-  return c.map(x => Math.max(0, x));
-}
+/** 经典按向听数和进张选牌，进阶还考虑分数和对手的公开信息。 */
+export type Level = 'classic' | 'smart';
 
 function shantenOf(g: Game, tiles: TileId[], slots: number): number {
   const { c, w } = g.split(tiles);
@@ -26,9 +12,41 @@ function shantenOf(g: Game, tiles: TileId[], slots: number): number {
 
 interface DiscardChoice { tile: TileId; shanten: number; score: number }
 
+/** 按剩余张数加权，兼顾胡牌机会和胡分。接炮机会低于自摸，活口越多越值得保留。 */
+function waitValue(g: Game, seat: Seat, discard: TileId): number {
+  const ting = g.tingFor(seat, discard);
+  if (!ting) return 0;
+  let value = 0;
+  for (const w of ting.waits) {
+    const zimo = w.zimo?.pay.reduce((a, b) => a + b, 0) ?? 0;
+    const ron = w.dianpao?.pay.reduce((a, b) => a + b, 0) ?? 0;
+    value += w.left * (zimo ** 0.75 + 0.7 * ron ** 0.75);
+  }
+  return value;
+}
+
+/** 只根据牌河、明牌、博精次数和牌墙长度估算。吉安麻将没有现物绝对安全的规则。 */
+function danger(g: Game, seat: Seat, k: Kind, unseen: number): number {
+  const bo = g.config.mode === 'bojing';
+  if (bo && g.isWildKind(k)) return 0;
+  const late = Math.max(0, 1 - g.wall.length / 44);
+  let risk = 0;
+  g.players.forEach((p, i) => {
+    if (seat === i) return;
+    const multiplier = 2 * p.boZheng + p.boFu;
+    if (bo && !multiplier && g.config.noBoJing !== 'any') return;
+    const exposed = p.melds.length;
+    const pressure = late + Math.max(0, exposed - 1) * 0.45 + multiplier * 0.45;
+    const recentlyDiscarded = p.river.slice(-4).some(t => kindOf(t) === k);
+    risk += pressure * (recentlyDiscarded ? 0.25 : 1) * (i === g.dealer ? 1.5 : 1);
+  });
+  const middle = !isHonorKind(k) && rankOf(k) >= 3 && rankOf(k) <= 7;
+  return risk * (2 + 2 * unseen + (middle ? 3 : 0));
+}
+
 /** 从 3n+2 张里挑一张打出去 */
-function bestDiscard(g: Game, p: PlayerState, hand: TileId[], slots: number, seat: Seat): DiscardChoice {
-  const left = unseen(g, seat);
+function bestDiscard(g: Game, p: PlayerState, hand: TileId[], slots: number, seat: Seat, level: Level): DiscardChoice {
+  const left = g.unseenCounts(seat);
   const special = slots === 4;
   const wildCount = hand.filter(t => g.isWild(t)).length;
   const bo = p.boZheng + p.boFu;
@@ -41,6 +59,14 @@ function bestDiscard(g: Game, p: PlayerState, hand: TileId[], slots: number, sea
     const rest = hand.filter(x => x !== t);
     const { c, w } = g.split(rest);
     const sh = shanten(c, w, slots, special);
+    const dangerCost = level === 'smart' ? danger(g, seat, k, left[k]) : 0;
+    // 真正轮到自己时才能用完整牌型算分，试吃碰时手牌和副露还没变。
+    if (level === 'smart' && sh === 0 && hand === p.hand) {
+      const value = waitValue(g, seat, t);
+      const score = (value > 0 ? 100 * Math.log1p(value) : -1500) - dangerCost;
+      if (!best || score > best.score) best = { tile: t, shanten: sh, score };
+      continue;
+    }
     let uke = 0;
     for (let d = 0; d < 34; d++) {
       if (left[d] <= 0) continue;
@@ -55,7 +81,10 @@ function bestDiscard(g: Game, p: PlayerState, hand: TileId[], slots: number, sea
     } else if (g.isWildKind(k)) {
       if (bo === 0 && g.config.noBoJing === 'none') score += 1500;
       else if (bo === 0 && wildCount >= 2) score += 1100 + (k === g.jing[0] ? 100 : 0);
-      else if (bo === 0) score += 600;
+      else if (bo === 0 && level === 'smart' && g.wall.length > 42 && sh >= 2) {
+        // 早博正精可把胡分翻四倍，也能接炮。临近听牌时留精更灵活。
+        score += k === g.jing[0] ? 1160 : 960;
+      } else if (bo === 0) score += 600;
       else score -= 300;
     } else {
       // 同样好时，先打孤张字牌、幺九
@@ -63,23 +92,33 @@ function bestDiscard(g: Game, p: PlayerState, hand: TileId[], slots: number, sea
       if (isHonorKind(k) && same === 1) score += 3;
       else if (!isHonorKind(k) && (rankOf(k) === 1 || rankOf(k) === 9)) score += 1;
     }
+    score -= dangerCost;
     if (!best || score > best.score) best = { tile: t, shanten: sh, score };
   }
   return best!;
 }
 
-export function aiTurn(g: Game, seat: Seat): Action {
+export function aiTurn(g: Game, seat: Seat, level: Level = 'smart'): Action {
   const p = g.players[seat];
   const o = g.turnOptions();
   if (o.canZimo) return { type: 'zimo' };
-  if (o.bugang.length) return { type: 'bugang', kind: o.bugang[0] };
-  // 杠精分高，但 4 张精当万能更好用，电脑不杠精
-  const an = o.angang.find(k => !g.isWildKind(k));
-  if (an !== undefined) return { type: 'angang', kind: an };
-  return { type: 'discard', tile: bestDiscard(g, p, p.hand, 4 - p.melds.length, seat).tile };
+  const slots = 4 - p.melds.length;
+  const discard = bestDiscard(g, p, p.hand, slots, seat, level);
+  for (const type of ['bugang', 'angang'] as const) {
+    for (const kind of o[type]) {
+      if (type === 'angang' && g.isWildKind(kind)) {
+        if (level === 'smart' && discard.shanten > 0) return { type, kind };
+        continue;
+      }
+      const rest = p.hand.filter(t => kindOf(t) !== kind);
+      const after = shantenOf(g, rest, type === 'angang' ? slots - 1 : slots);
+      if (level === 'classic' || after <= discard.shanten) return { type, kind };
+    }
+  }
+  return { type: 'discard', tile: discard.tile };
 }
 
-export function aiClaim(g: Game, seat: Seat, o: ClaimOptions): Action {
+export function aiClaim(g: Game, seat: Seat, o: ClaimOptions, level: Level = 'smart'): Action {
   if (o.canHu) return { type: 'hu' };
   if (o.rob) return { type: 'pass' };
   const p = g.players[seat];
@@ -95,25 +134,30 @@ export function aiClaim(g: Game, seat: Seat, o: ClaimOptions): Action {
     const rest = without([k, k, k]);
     if (shantenOf(g, rest, slots - 1) <= now) return { type: 'minggang' };
   }
-  if (o.canPeng) {
-    const rest = without([k, k]);
-    const after = bestDiscard(g, p, rest, slots - 1, seat).shanten;
-    // 碰别人打的精：精分归自己，牌型不变差就碰
-    if (after < now || (g.isWildKind(k) && after <= now)) return { type: 'peng' };
-  }
+  let choice: Action = { type: 'pass' };
+  let best = -Infinity;
+  const consider = (mine: Kind[], action: Action) => {
+    const after = bestDiscard(g, p, without(mine), slots - 1, seat, level);
+    const takeJing = g.isWildKind(k) && (action.type === 'peng' || level === 'smart');
+    if (after.shanten > now || (after.shanten === now && !takeJing)) return;
+    if (after.score > best) {
+      choice = action;
+      best = after.score;
+    }
+  };
+  if (o.canPeng) consider([k, k], { type: 'peng' });
   for (const kinds of o.chi) {
-    // 不拿手里的精去吃
+    if (level === 'classic' && best > -Infinity) break;
     if (kinds.some(kk => g.isWildKind(kk))) continue;
-    const rest = without(kinds);
-    if (bestDiscard(g, p, rest, slots - 1, seat).shanten < now) return { type: 'chi', kinds };
+    consider(kinds, { type: 'chi', kinds });
   }
-  return { type: 'pass' };
+  return choice;
 }
 
 /** 现在需要电脑做的决定（给测试和画面用） */
-export function aiDecide(g: Game, seat: Seat): Action {
-  if (g.phase === 'turn') return aiTurn(g, seat);
+export function aiDecide(g: Game, seat: Seat, level: Level = 'smart'): Action {
+  if (g.phase === 'turn') return aiTurn(g, seat, level);
   const o = g.claimOptionsFor(seat);
   if (!o) throw new Error('这家现在不用决定');
-  return aiClaim(g, seat, o);
+  return aiClaim(g, seat, o, level);
 }
