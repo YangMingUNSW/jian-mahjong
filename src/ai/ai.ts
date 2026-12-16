@@ -5,20 +5,6 @@ import { isHonorKind, Kind, kindOf, rankOf, TileId } from '../engine/tiles';
 // 电脑对手：按"离听牌还差几步（向听数）+ 能进张的牌有多少"选牌，
 // 博精按简单的规矩来：手里有两张以上精就博一张，只有一张精时，不影响牌型才博。
 
-/** 自己看得到的牌之外，每种牌还剩几张 */
-function unseen(g: Game, seat: Seat): number[] {
-  const c = new Array(34).fill(4);
-  const see = (t: TileId) => { c[kindOf(t)]--; };
-  for (const p of g.players) {
-    p.river.forEach(see);
-    p.melds.forEach(m => m.tiles.forEach(see));
-  }
-  g.players[seat].hand.forEach(see);
-  see(g.upperTile);
-  see(g.lowerTile);
-  return c.map(x => Math.max(0, x));
-}
-
 function shantenOf(g: Game, tiles: TileId[], slots: number): number {
   const { c, w } = g.split(tiles);
   return shanten(c, w, slots, slots === 4);
@@ -28,7 +14,7 @@ interface DiscardChoice { tile: TileId; shanten: number; score: number }
 
 /** 从 3n+2 张里挑一张打出去 */
 function bestDiscard(g: Game, p: PlayerState, hand: TileId[], slots: number, seat: Seat): DiscardChoice {
-  const left = unseen(g, seat);
+  const left = g.unseenCounts(seat);
   const special = slots === 4;
   const wildCount = hand.filter(t => g.isWild(t)).length;
   const bo = p.boZheng + p.boFu;

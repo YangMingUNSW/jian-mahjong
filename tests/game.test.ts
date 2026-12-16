@@ -176,6 +176,48 @@ describe('上下翻精', () => {
   });
 });
 
+describe('选牌型', () => {
+  function selfDraw() {
+    const g = setup(['1122334455667m5s', '', '', ''], ['5s', '6s'], 'fanjing');
+    g.discards = 4;
+    return g;
+  }
+
+  it('用精自摸可选小七对或平胡，默认取最高，手选按预览结算', () => {
+    const g = selfDraw();
+    const choices = g.huChoices(0);
+    expect(choices.map(h => h.shape)).toEqual(['xiaoqidui', 'pinghu']);
+    expect(choices[0].pay[1]).toBeGreaterThan(choices[1].pay[1]);
+    expect(g.previewHu(0)).toEqual(choices[0]);
+    g.act(0, { type: 'zimo', shape: 'pinghu' });
+    expect(g.result!.hu).toEqual(choices[1]);
+    const auto = selfDraw();
+    auto.act(0, { type: 'zimo' });
+    expect(auto.result!.hu).toEqual(choices[0]);
+  });
+
+  it('拒绝胡不成的自摸牌型，仍能正常出牌', () => {
+    const g = selfDraw();
+    expect(() => g.act(0, { type: 'zimo', shape: 'qixing' })).toThrow('不能胡这个牌型');
+    expect(g.result).toBeNull();
+    expect(g.act(0, { type: 'discard', tile: g.lastDrawn! })[0].type).toBe('discard');
+  });
+
+  it('点炮时选错牌型不拿牌，重新选择后按选中的结果结算', () => {
+    const g = setup(['7m123456789s1234z', '1122334455667m', '', ''], ['5p', '6p'], 'fanjing');
+    const tile = g.players[0].hand[0];
+    g.act(0, { type: 'discard', tile });
+    const choices = g.huChoices(1, g.claimOptionsFor(1)!);
+    expect(choices.map(h => h.shape)).toEqual(['xiaoqidui', 'pinghu']);
+    expect(() => g.act(1, { type: 'hu', shape: 'daqidui' })).toThrow('不能胡这个牌型');
+    expect(g.players[0].river).toEqual([tile]);
+    expect(g.pendingSeats()).toEqual([1]);
+    g.act(1, { type: 'hu', shape: 'pinghu' });
+    expect(g.result!.hu).toEqual(choices[1]);
+    expect(g.players[0].river).toEqual([]);
+  });
+});
+
 describe('电脑对打', () => {
   it('打 300 局（两种玩法各一半）：每局输赢加起来为 0，牌数对得上', () => {
     let hu = 0;
@@ -206,6 +248,33 @@ describe('电脑对打', () => {
 });
 
 describe('听牌提示', () => {
+  it('电脑和玩家都只数明牌、自己的暗杠和手牌', () => {
+    const g = new Game();
+    g.upperTile = 0;
+    g.lowerTile = 1;
+    g.players[0].hand = [2, 8];
+    g.players[1].river = [3, 9];
+    g.players[1].melds = [
+      { type: 'angang', tiles: [4, 5, 6, 7], from: null, claimed: null },
+      { type: 'peng', tiles: [12, 13, 14], from: 2, claimed: 14 },
+    ];
+    expect(g.unseenCounts(0).slice(0, 4)).toEqual([0, 4, 2, 1]);
+    expect(g.unseenCounts(1).slice(0, 4)).toEqual([1, 0, 3, 1]);
+  });
+
+  it('过胡期间不再预报能点炮胡，摸牌后恢复', () => {
+    const g = setup(['1z234m678m34p69p45z1s', '', '123m456p789p234m1z', ''], ['9s', '1s'], 'fanjing');
+    g.act(0, { type: 'discard', tile: g.players[0].hand[0] });
+    g.act(2, { type: 'pass' });
+    const east = (discard?: number) => g.tingFor(2, discard)!.waits.find(w => w.kind === K('1z'))!;
+    expect(east().dianpao).toBeNull();
+    expect(east().zimo).not.toBeNull();
+    g.act(1, { type: 'discard', tile: g.lastDrawn! });
+    for (const seat of g.phase === 'claim' ? g.pendingSeats() : []) g.act(seat, { type: 'pass' });
+    expect(g.turn).toBe(2);
+    expect(east(g.lastDrawn!).dianpao).not.toBeNull();
+  });
+
   it('打掉 3筒 听 2万、5万、8万，摸到精也胡；剩几张只算看得见的牌', () => {
     const g = setup([
       '2s34m67m11p567z3p', // 东（庄）：2s 是正精；另外吃了 5-6-7 筒

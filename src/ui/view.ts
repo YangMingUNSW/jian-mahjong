@@ -1,3 +1,4 @@
+import { readLocal, writeLocal } from '../storage';
 import type { Game, HandResult, HuInfo, Seat, Ting, TingWait } from '../engine/game';
 import { MODE_NAME, Mode } from '../engine/config';
 import { SHAPE_BASE, SHAPE_NAME } from '../engine/hand';
@@ -5,7 +6,7 @@ import { huLabels } from '../engine/scoring';
 import { Kind, kindName, kindOf, TileId } from '../engine/tiles';
 import { Ceremony } from './ceremony';
 import { fan, HuStyle, huStyle } from './huStyle';
-import { sfx } from './sound';
+import { sfx, unlockAudio } from './sound';
 import { SyncOpts, Table3D } from './table3d';
 import { faceSvg } from './tileface';
 
@@ -40,12 +41,12 @@ export interface RenderOpts {
   /** 中控台上翻开了几张精牌，默认 2 */
   jingShown?: number;
   /** wall：开局码牌墙；deal：从牌墙发牌 */
-  stage?: 'wall' | 'deal';
+  stage?: SyncOpts['stage'];
 }
 
 const addArr = (a: number[], b: number[]) => a.map((x, i) => x + b[i]);
 
-// 喊字用的毛笔字体（马善政毛笔楷书，OFL，只截了用到的字），见 CREDITS.md
+// 喊字用的毛笔字体（莫大毛笔，OFL，只截了用到的字），见 CREDITS.md
 const brush = new FontFace('JM Brush', `url(${import.meta.env.BASE_URL}media/fonts/brush-callout.woff2)`);
 document.fonts.add(brush);
 void brush.load().catch(() => undefined);
@@ -124,27 +125,32 @@ export function huSub(h: HuInfo | null): string | undefined {
 }
 
 /** 听牌面板：等哪些牌、各剩几张、胡成什么、自摸和点炮各赢多少 */
-function tingHtml(t: Ting, title: string): string {
+const WAITS_PER_PAGE = 7;
+function tingHtml(t: Ting, title: string, page: number): string {
   const best = (w: TingWait) => Math.max(w.zimo ? paySum(w.zimo) : 0, w.dianpao ? paySum(w.dianpao) : 0);
   const left = t.waits.reduce((a, w) => a + w.left, 0);
-  const many = t.waits.length > 9;
-  const ws = many ? [...t.waits].sort((a, b) => best(b) - best(a) || a.kind - b.kind).slice(0, 8) : t.waits;
-  const top = Math.max(...t.waits.map(best));
+  const pages = Math.ceil(t.waits.length / WAITS_PER_PAGE);
+  const ranked = pages > 1 ? [...t.waits].sort((a, b) =>
+    Number(!a.left) - Number(!b.left) || best(b) - best(a) || a.kind - b.kind) : t.waits;
+  const ws = ranked.slice(page * WAITS_PER_PAGE, (page + 1) * WAITS_PER_PAGE);
+  const top = Math.max(0, ...t.waits.filter(w => w.left).map(best));
   const item = (w: TingWait) => {
     const h = w.zimo ?? w.dianpao;
     const pts = !w.zimo && !w.dianpao ? '<span class="no">还没博精，胡不了</span>'
       : (w.zimo ? `自摸 <b>+${paySum(w.zimo)}</b>` : '')
         + (w.dianpao ? `${w.zimo ? '<br>' : ''}点炮 <b>+${paySum(w.dianpao)}</b>` : '<br><span class="no">只能自摸</span>');
     const tags = h ? huBrief(h).split(' · ').slice(1).join(' ') : '';
-    return `<div class="w${w.left ? '' : ' none'}${best(w) === top && t.waits.length > 1 ? ' best' : ''}">`
+    return `<div class="w${w.left ? '' : ' none'}${w.left && top && best(w) === top && t.waits.length > 1 ? ' best' : ''}">`
       + `<div class="t">${faceSvg(w.kind)}</div><div class="left">剩 ${w.left} 张</div>`
       + `<div class="shape">${h ? SHAPE_NAME[h.shape] : ''}</div><div class="tags">${tags}</div><div class="pts">${pts}</div></div>`;
   };
   const head = t.jingDiao
     ? `${title} · <b>精钓</b>：摸到什么都胡（只能自摸）`
     : `${title} · 听 ${t.waits.length} 种，还剩 ${left} 张`;
-  return `<div class="th">${head}</div><div class="ws">${ws.map(item).join('')}`
-    + (many ? `<div class="more">还有 ${t.waits.length - ws.length} 种</div>` : '') + '</div>';
+  const pager = pages === 1 ? '' : `<div class="pager">
+    <button aria-label="上一页" data-step="-1">‹</button>${page + 1} / ${pages}<button aria-label="下一页" data-step="1">›</button>
+  </div>`;
+  return `<div class="th"><span>${head}</span>${pager}</div><div class="ws">${ws.map(item).join('')}</div>`;
 }
 
 export class View {
@@ -158,6 +164,7 @@ export class View {
   private banner: HTMLDivElement;
   private tingMarks: HTMLDivElement;
   private tingPanel: HTMLDivElement;
+  private tingPage = 0;
   private tingChip: HTMLButtonElement;
   private markIds: TileId[] = [];
   private standing: Ting | null = null;
@@ -174,6 +181,7 @@ export class View {
   private sh = H;
   /** 开局演完了：精框里只留本局的正副精 */
   private playing = false;
+  quick = readLocal('jian-mahjong-quick') === '1';
   private clickCb: ((t: TileId) => void) | null = null;
   human: Seat = 0;
   selected: TileId | null = null;
@@ -361,13 +369,18 @@ export class View {
   }
 
   /** 听牌面板：选中一张牌时显示打掉它能听什么；ting 为 null 就收起 */
-  showTing(ting: Ting | null, title = '') {
-    if (!ting) {
-      this.tingPanel.classList.remove('show');
-      return;
-    }
-    this.tingPanel.innerHTML = tingHtml(ting, title);
-    this.tingPanel.classList.add('show');
+  showTing(ting: Ting | null, title = '', page = 0) {
+    const panel = this.tingPanel;
+    panel.classList.toggle('show', !!ting);
+    panel.onclick = null;
+    if (!ting) return;
+    const pages = Math.ceil(ting.waits.length / WAITS_PER_PAGE);
+    this.tingPage = (page + pages) % pages;
+    panel.innerHTML = tingHtml(ting, title, this.tingPage);
+    panel.onclick = e => {
+      const step = (e.target as HTMLElement).closest('button')?.dataset.step;
+      if (step) this.showTing(ting, title, this.tingPage + Number(step));
+    };
   }
 
   /** 听牌以后名牌上方常驻一个"听"，点开看等哪些牌；剩几张跟着牌局更新 */
@@ -375,8 +388,8 @@ export class View {
     this.standing = ting;
     this.tingChip.classList.toggle('show', !!ting);
     if (ting) this.tingChip.innerHTML = `听<small>${ting.jingDiao ? '精钓' : `${ting.waits.length} 种`}</small>`;
+    if (this.chipOpen) this.showTing(ting, '听牌', this.tingPage);
     if (!ting) this.chipOpen = false;
-    if (this.chipOpen) this.showTing(ting, '听牌');
   }
 
   setHint(text: string) {
@@ -508,8 +521,40 @@ export class View {
 
   // ---------------- 开局翻精 ----------------
 
-  async intro(g: Game) {
+  async intro(g: Game, quick: boolean) {
     this.playing = false;
+    this.scoreHold = g.upperSettle!.delta;
+    sfx('rise');
+    if (quick) await this.quickIntro(g);
+    else await this.fullIntro(g);
+    this.setBanner(null);
+    this.playing = true;
+    this.jingBox.classList.add('play');
+  }
+
+  private async quickIntro(g: Game) {
+    const [z, f] = g.upperJing;
+    const up = g.upperSettle!;
+    void this.table.camHome(450);
+    this.render(g, { stage: 'quick' });
+    const title = `第 ${g.handNo} 局 · ${this.seatLabel(g, g.dealer)}坐庄`;
+    const bonus = up.raw.flatMap((n, i) => {
+      const tags = [n >= 5 && '冲关', up.bawang === i && '霸王精'].filter(Boolean);
+      return tags.length ? [NAMES[this.posOf(i)] + tags.join(' · ')] : [];
+    });
+    this.setBanner(title, [`上精  ${kindName(z)} 正 · ${kindName(f)} 副`, ...bonus].join('　'));
+    await sleep(700);
+    this.scoreHold = null;
+    this.render(g);
+    this.floatDeltas(up.delta);
+    sfx('flip');
+    await sleep(1500);
+  }
+
+  private async fullIntro(g: Game) {
+    this.render(g, { stage: 'wall', hideJing: true, jingShown: 0 });
+    this.table.sweepIn();
+    await sleep(2200);
     const up = g.upperSettle!;
     const n = g.dice[0] + g.dice[1];
     const title = `${MODE_NAME[g.config.mode]} · 第 ${g.handNo} 局 · ${this.seatLabel(g, g.dealer)}坐庄`;
@@ -556,10 +601,6 @@ export class View {
     await sleep(800);
     this.table.sparkleJing(g, this.human);
     await sleep(1200);
-    this.setBanner(null);
-    // 开局演完：玩法标签和上精收起来，精框里只留本局的正副精
-    this.playing = true;
-    this.jingBox.classList.add('play');
   }
 
   /** 一手牌里的正、副精，正精排前面 */
@@ -685,25 +726,61 @@ export class View {
     await this.modal(html, [{ label: '下一局', cls: 'primary', value: 'next' }], autoClose);
   }
 
+  async chooseHu(choices: HuInfo[]): Promise<HuInfo | null> {
+    const h = choices[0];
+    const action = h.zimo ? '自摸' : h.qiangGang ? '抢杠' : '胡';
+    const html = `<div class="choose-hu"><h2>${action} · ${kindName(kindOf(h.tile))}</h2>
+      <p>选择后按该牌型胡牌。分数是三家合计支付的胡牌分。</p></div>`;
+    const options = choices.map((option, i) => ({
+      label: huSub(option)!, cls: i === 0 ? 'primary' : '', value: option.shape,
+    }));
+    const shape = await this.modal(html, [...options, { label: '返回', cls: 'pass', value: 'back' }]);
+    return choices.find(option => option.shape === shape) ?? null;
+  }
+
   async confirm(text: string): Promise<boolean> {
     const v = await this.modal(`<p style="font-size:18px;text-align:center">${text}</p>`,
       [{ label: '确定', cls: 'primary', value: 'yes' }, { label: '取消', value: 'no' }]);
     return v === 'yes';
   }
 
-  /** 返回 continue（接着上次打）或者新开的玩法 */
-  async showStart(saved: { scores: number[]; mode: string } | null): Promise<'continue' | 'fanjing' | 'bojing'> {
-    const html = '<div class="start"><h1>吉安麻将</h1><p class="tag">你和三个电脑打</p>'
-      + '<p><b>上下翻精</b>是吉安麻将的常规打法：开局先翻<b>上精</b>，按起手牌结算一次精分；再翻<b>下精</b>当本局的万能牌。点炮、自摸都能胡。</p>'
-      + '<p><b>博精</b>（飘精）是另外一种玩法：打出精叫博精，没博过精只能自摸；胡牌时博一张正精 ×4、副精 ×2。翻精和其他算分跟上下翻精一样。</p>'
-      + (saved ? `<p class="saved">上次是${saved.mode}，总分：${saved.scores.map((v, i) => `${NAMES[i]} ${v}`).join('，')}</p>` : '')
-      + '</div>';
-    const btns = [
-      ...(saved ? [{ label: '接着打', cls: 'primary', value: 'continue' }] : []),
-      { label: saved ? '新开 · 上下翻精' : '上下翻精', cls: saved ? '' : 'primary', value: 'fanjing' },
-      { label: saved ? '新开 · 博精' : '博精', value: 'bojing' },
-    ];
-    return (await this.modal(html, btns)) as 'continue' | 'fanjing' | 'bojing';
+  /** 选玩法的同时预热牌桌，点下按钮时就解锁手机音效。 */
+  async showStart(saved: { scores: number[]; mode: string; handNo: number } | null): Promise<'continue' | Mode> {
+    const m = div('modal lobby', `
+      <div class="welcome">
+        <div class="crest" aria-hidden="true">${[32, 31, 33].map(k => tileHtml(k)).join('')}</div>
+        <h1>吉安麻将</h1>
+        <div class="tag">一人对战三家电脑</div>
+        ${saved ? `<button class="resume" data-mode="continue">
+          <strong>接着打</strong><span>${saved.mode} · 第 ${saved.handNo + 1} 局</span>
+          <span>${saved.scores.map((v, i) => `${NAMES[i]} ${v}`).join('　')}</span></button>` : ''}
+        <div class="modes">
+          <button data-mode="fanjing"><strong>${saved ? '新开 · ' : ''}上下翻精</strong>
+            <span>上精算分，下精当万能牌<br>可以自摸，也能胡别人打的牌</span></button>
+          <button data-mode="bojing"><strong>${saved ? '新开 · ' : ''}博精</strong>
+            <span>没博精时只能自摸<br>博正精胡分 ×4，博副精 ×2</span></button>
+        </div>
+        <label><input type="checkbox" ${this.quick ? 'checked' : ''}>快速开局<span>跳过掷骰和发牌特写</span></label>
+        <div role="status"></div>
+      </div>`);
+    this.stage.append(m);
+    const toggle = m.querySelector('input')!;
+    const status = m.querySelector<HTMLElement>('[role="status"]')!;
+    const choice = new Promise<'continue' | Mode>(resolve => {
+      for (const btn of m.querySelectorAll('button')) {
+        btn.onclick = () => {
+          unlockAudio();
+          this.quick = toggle.checked;
+          writeLocal('jian-mahjong-quick', this.quick ? '1' : '0');
+          m.inert = true;
+          status.textContent = '正在准备牌桌…';
+          resolve(btn.dataset.mode as 'continue' | Mode);
+        };
+      }
+    });
+    const [mode] = await Promise.all([choice, this.table.ready]);
+    m.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 220 }).onfinish = () => m.remove();
+    return mode;
   }
 
   /** 规则速览：只讲当前这种玩法（还没开局时两种都讲） */

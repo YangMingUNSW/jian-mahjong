@@ -31,7 +31,7 @@ export const FACE_H = TH - 2 * B;
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type N = any;
 
-export const enum Glow { None = 0, Jing = 1, Sel = 2 }
+export const enum Glow { None = 0, Jing = 1, Sel = 2, Match = 3 }
 
 /** 每张牌自己的值：随机种子（色差、磨损）和发光状态 */
 const seed: N = uniform(0).onObjectUpdate(({ object }) => object?.userData.seed ?? 0);
@@ -107,7 +107,8 @@ function glowNode(): N {
   const jing = color(new THREE.Color('#ffb43a').multiplyScalar(2.6)).mul(k.mul(breath))
     .add(color(new THREE.Color('#ff9d1f').multiplyScalar(0.05)));
   const sel = color(new THREE.Color('#fff0c8').multiplyScalar(1.1)).mul(k);
-  return select(glow.equal(1), jing, select(glow.equal(2), sel, vec3(0)));
+  const match = color('#49ffdb').mul(k.mul(2.2).add(0.34));
+  return select(glow.equal(1), jing, select(glow.equal(2), sel, select(glow.equal(3), match, vec3(0))));
 }
 
 /** 棱边：平面上是 0，倒圆的地方往 1 走 */

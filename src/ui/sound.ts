@@ -1,14 +1,16 @@
+import { readLocal, writeLocal } from '../storage';
+
 // 音效全部用 Web Audio 现场合成，不带音频文件。
 // 牌声、骰子这类短促的声音直接出；锣、鼓、钹、古筝、钟、鞭炮按真乐器的发声方式合成，再加一点混响。
 
 let ctx: AudioContext | null = null;
-let muted = localStorage.getItem('jian-mahjong-muted') === '1';
+let muted = readLocal('jian-mahjong-muted') === '1';
 
 export const isMuted = () => muted;
 
 export function setMuted(m: boolean) {
   muted = m;
-  localStorage.setItem('jian-mahjong-muted', m ? '1' : '0');
+  writeLocal('jian-mahjong-muted', m ? '1' : '0');
 }
 
 /** 浏览器要求在用户点击后才能出声，开局时调一次 */
