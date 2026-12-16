@@ -1,5 +1,5 @@
 import * as CANNON from 'cannon-es';
-import * as THREE from 'three';
+import * as THREE from 'three/webgpu';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import type { Box } from './scene3d';
 import { dieMaps } from './textures3d';

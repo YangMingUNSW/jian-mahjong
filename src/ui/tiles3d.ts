@@ -1,7 +1,9 @@
-import * as THREE from 'three';
+import * as THREE from 'three/webgpu';
+import { abs, color, dot, float, normalView, positionViewDirection, pow, sin, time } from 'three/tsl';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { KINDS } from '../engine/tiles';
+import { reflective } from './post3d';
 import { badgeTexture, faceMaps, IVORY, smudgeMap } from './textures3d';
 
 // 牌的模型和材质：象牙白 + 翠绿两层、亮面清漆（带细微污渍）、牌面刻字有凹凸；精牌边缘发金光。
@@ -31,22 +33,29 @@ function bodyGeometry() {
   return mergeGeometries([front, back])!;
 }
 
-/** 在材质上加一圈随视角变化的边缘光（菲涅尔），精牌、选中的牌用 */
-function withRim(base: THREE.MeshPhysicalMaterial, color: string, strength: number, time: { value: number }, pulse: number) {
-  const m = base.clone();
-  const rim = new THREE.Color(color).multiplyScalar(strength);
-  m.onBeforeCompile = sh => {
-    sh.uniforms.uRim = { value: rim };
-    sh.uniforms.uTime = time;
-    sh.fragmentShader = `uniform vec3 uRim;\nuniform float uTime;\n${sh.fragmentShader}`.replace(
-      '#include <emissivemap_fragment>',
-      `#include <emissivemap_fragment>
-      float rimK = 1.0 - abs(dot(normalize(normal), normalize(vViewPosition)));
-      totalEmissiveRadiance += uRim * pow(rimK, 2.2) * (1.0 - ${pulse.toFixed(2)} + ${pulse.toFixed(2)} * sin(uTime * 2.6));`,
-    );
-  };
-  m.customProgramCacheKey = () => `rim-${color}-${strength}-${pulse}`;
+// TSL 节点的类型声明分得太细，节点运算用宽松类型
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type N = any;
+
+/** 牌身：象牙白和翠绿两层顶点色，亮面清漆上有细微污渍 */
+function bodyMaterial(smudge: THREE.Texture) {
+  const m = new THREE.MeshPhysicalNodeMaterial({
+    vertexColors: true,
+    roughness: 0.32,
+    clearcoat: 1,
+    clearcoatRoughness: 1,
+    clearcoatRoughnessMap: smudge,
+  });
+  reflective(m, 0.3, 0.1);
   return m;
+}
+
+/** 一圈随视角变化的边缘光（菲涅尔），精牌、选中的牌用；pulse 是呼吸的幅度 */
+function rim(hex: string, strength: number, pulse: number) {
+  const k = float(1).sub(abs(dot(normalView, positionViewDirection)));
+  const breath = sin(time.mul(2.6)).mul(pulse).add(1 - pulse);
+  const c: N = color(new THREE.Color(hex).multiplyScalar(strength));
+  return c.mul(pow(k, 2.2).mul(breath));
 }
 
 export class TileKit {
@@ -54,38 +63,33 @@ export class TileKit {
   /** 牌面正好盖住正面平的那一块 */
   readonly faceGeo = new THREE.PlaneGeometry(TW - 2 * R, TH - 2 * R);
   readonly badgeGeo = new THREE.PlaneGeometry(0.4, 0.4);
-  readonly time = { value: 0 };
-  readonly matBody: THREE.MeshPhysicalMaterial;
-  readonly matJing: THREE.MeshPhysicalMaterial;
-  readonly matSel: THREE.MeshPhysicalMaterial;
-  readonly faces: THREE.MeshPhysicalMaterial[] = [];
+  readonly matBody: THREE.MeshPhysicalNodeMaterial;
+  readonly matJing: THREE.MeshPhysicalNodeMaterial;
+  readonly matSel: THREE.MeshPhysicalNodeMaterial;
+  readonly faces: THREE.MeshPhysicalNodeMaterial[] = [];
   readonly badges: THREE.MeshBasicMaterial[];
   readonly ready: Promise<void>;
 
   constructor(aniso: number) {
     const smudge = smudgeMap();
-    this.matBody = new THREE.MeshPhysicalMaterial({
-      vertexColors: true,
-      roughness: 0.32,
-      clearcoat: 1,
-      clearcoatRoughness: 1,
-      clearcoatRoughnessMap: smudge,
-    });
-    this.matJing = withRim(this.matBody, '#ffb43a', 2.6, this.time, 0.25);
-    this.matJing.emissive = new THREE.Color('#ff9d1f');
-    this.matJing.emissiveIntensity = 0.05;
-    this.matSel = withRim(this.matBody, '#fff0c8', 1.1, this.time, 0);
+    this.matBody = bodyMaterial(smudge);
+    this.matJing = bodyMaterial(smudge);
+    this.matJing.emissiveNode = color(new THREE.Color('#ff9d1f').multiplyScalar(0.05)).add(rim('#ffb43a', 2.6, 0.25));
+    this.matSel = bodyMaterial(smudge);
+    this.matSel.emissiveNode = rim('#fff0c8', 1.1, 0);
     this.badges = [badgeTexture('正', '#f4b400'), badgeTexture('副', '#e08a00')]
       .map(map => new THREE.MeshBasicMaterial({ map, transparent: true }));
     for (let k = 0; k < KINDS; k++) {
-      this.faces.push(new THREE.MeshPhysicalMaterial({
+      const f = new THREE.MeshPhysicalNodeMaterial({
         color: IVORY,
         roughness: 0.32,
         clearcoat: 1,
         clearcoatRoughness: 0.07,
         normalScale: new THREE.Vector2(1, 1),
         clearcoatNormalScale: new THREE.Vector2(0.6, 0.6),
-      }));
+      });
+      reflective(f, 0.3, 0.07);
+      this.faces.push(f);
     }
     this.ready = faceMaps(aniso).then(maps => {
       maps.forEach((m, k) => {

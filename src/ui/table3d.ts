@@ -1,4 +1,4 @@
-import * as THREE from 'three';
+import * as THREE from 'three/webgpu';
 import type { Game, Seat } from '../engine/game';
 import { kindOf, TileId } from '../engine/tiles';
 import { Dice } from './dice3d';
@@ -126,7 +126,7 @@ function samePose(a: Pose, b: Pose) {
 const dealDelay = (slot: number) => 0.15 + (slot < 48 ? Math.floor(slot / 4) : 12 + (slot - 48)) * 0.17;
 
 export class Table3D {
-  readonly renderer: THREE.WebGLRenderer;
+  readonly renderer: THREE.WebGPURenderer;
   readonly ready: Promise<void>;
   onPick: ((t: TileId) => void) | null = null;
   high: boolean;
@@ -164,16 +164,15 @@ export class Table3D {
 
   constructor(host: HTMLElement) {
     this.high = localStorage.getItem(QUALITY_KEY) !== 'low';
-    const r = new THREE.WebGLRenderer({ antialias: false, powerPreference: 'high-performance' });
-    // 正式版不做着色器报错检查：检查会让浏览器同步等编译，开局卡一下
-    r.debug.checkShaderErrors = import.meta.env.DEV;
+    // WebGPU 渲染器；浏览器不支持 WebGPU 时它自己退回 WebGL 2
+    const r = new THREE.WebGPURenderer({ antialias: false, powerPreference: 'high-performance' });
     r.toneMapping = THREE.ACESFilmicToneMapping;
     r.toneMappingExposure = 1;
     r.shadowMap.enabled = true;
     r.shadowMap.type = THREE.PCFShadowMap;
     host.appendChild(r.domElement);
     this.renderer = r;
-    const aniso = r.capabilities.getMaxAnisotropy();
+    const aniso = 16;
 
     const sc = this.scene;
     this.room = new Room(sc, aniso);
@@ -190,7 +189,7 @@ export class Table3D {
       sc.add(root);
       this.tiles.push({ id, root, body, badge, cur: pose(SPAWN.p, SPAWN.q, 1), tgt: null, tw: null, wall: false });
     }
-    this.ready = Promise.all([this.kit.ready, this.room.ready])
+    this.ready = r.init().then(() => Promise.all([this.kit.ready, this.room.ready]))
       .catch(err => console.error('素材加载失败，先用没有贴图的样子画', err))
       .then(() => this.warmup()).then(() => {
       this.loaded = true;
@@ -205,7 +204,7 @@ export class Table3D {
     this.marker.visible = false;
     sc.add(this.marker);
 
-    this.post = new Post(r, sc, this.camera, this.fx.root);
+    this.post = new Post(r, sc, this.camera);
     this.post.setQuality(this.high);
     this.room.spot.castShadow = this.high;
 
@@ -248,8 +247,8 @@ export class Table3D {
     this.marker.visible = true;
     this.scene.add(extra);
     try {
-      await this.renderer.compileAsync(this.scene, this.camera);
-      this.post.render(0, performance.now());
+      await this.post.compile();
+      this.post.render(performance.now());
     } catch {
       // 编译失败也照样能画，只是第一次会卡
     }
@@ -568,7 +567,6 @@ export class Table3D {
     requestAnimationFrame(this.loop);
     const dt = Math.min(0.05, Math.max(0, (now - this.last) / 1000));
     this.last = now;
-    this.kit.time.value = now / 1000;
     let busy = this.stepTiles(now);
     busy = this.stepAnims(now) || busy;
     busy = this.fx.update(dt, now) || busy;
@@ -578,7 +576,7 @@ export class Table3D {
     if (this.marker.visible) this.marker.position.y = this.markerY + Math.sin(now / 260) * 0.12;
     // 高画质一直画（精牌的金边在呼吸、颗粒在动）；省电模式只在有东西动的时候画
     // 贴图没加载完之前不画，免得先按没有贴图的材质编译一遍着色器
-    if (this.loaded && (this.high || busy || now < this.awake)) this.post.render(dt, now);
+    if (this.loaded && (this.high || busy || now < this.awake)) this.post.render(now);
   };
 
   wake(ms = 100) {
@@ -756,8 +754,8 @@ export class Table3D {
     const w = innerWidth;
     const h = innerHeight;
     const dpr = devicePixelRatio || 1;
-    // 高画质按大约 4K 的像素量渲染（屏幕小就超采样），再多显卡吃不消
-    const pr = this.high ? Math.min(2, Math.max(dpr, Math.sqrt(8.3e6 / (w * h)))) : Math.min(dpr, 1.25);
+    // 高画质至少按 2560×1440 的像素量渲染（屏幕小就超采样），抗锯齿交给时间抗锯齿
+    const pr = this.high ? Math.min(2, Math.max(dpr, Math.sqrt(3.7e6 / (w * h)))) : Math.min(dpr, 1.25);
     this.renderer.setPixelRatio(pr);
     this.renderer.setSize(w, h);
     this.post.setSize(w, h, pr);
@@ -910,9 +908,10 @@ export class Table3D {
     });
   }
 
+  /** 屏幕上的位置（0..1，左上为原点） */
   private screenUv(at: THREE.Vector3) {
     const v = at.clone().project(this.camera);
-    return [(v.x + 1) / 2, (v.y + 1) / 2] as const;
+    return [(v.x + 1) / 2, (1 - v.y) / 2] as const;
   }
 
   fxFlip(tile: TileId, big: boolean) {

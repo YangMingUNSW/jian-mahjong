@@ -1,13 +1,17 @@
-import * as THREE from 'three';
+import * as THREE from 'three/webgpu';
+import {
+  abs, atan, dot, exp, float, floor, Fn, fract, mix, normalView, positionViewDirection, pow, sin, smoothstep, step,
+  uniform, uv, vec2, vec4,
+} from 'three/tsl';
 import {
   ApplyCollision, ApplyForce, BatchedRenderer, Bezier, ColorOverLife, ConstantColor, ConstantValue, Gradient,
   IntervalValue, ParticleSystem, PiecewiseBezier, RenderMode, RotationOverLife, SizeOverLife, SphereEmitter,
   TurbulenceField, Vector3 as QV3, Vector4 as QV4,
-} from 'three.quarks';
-import type { Behavior, EmitterShape } from 'three.quarks';
+} from 'three.quarks/webgpu';
+import type { Behavior, EmitterShape } from 'three.quarks/webgpu';
 
 // 特效：three.quarks 粒子（火花、余烬、灰尘、星光、浮尘）+ 桌面冲击波 + 体积光柱 + 会照亮周围的闪光。
-// 粒子贴图都是这里用画布画的。所有东西放在 root 下，后期算环境光遮蔽时整个藏起来。
+// 粒子贴图都是这里用画布画的。
 
 type Rgb = [number, number, number];
 
@@ -72,80 +76,66 @@ const smokeTex = () => canvasTex(128, x => {
   }
 });
 
-const NOISE_GLSL = /* glsl */ `
-  float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
-  float noise(vec2 p) {
-    vec2 i = floor(p), f = fract(p);
-    vec2 u = f * f * (3.0 - 2.0 * f);
-    return mix(mix(hash(i), hash(i + vec2(1, 0)), u.x), mix(hash(i + vec2(0, 1)), hash(i + vec2(1, 1)), u.x), u.y);
-  }
-`;
+// TSL 节点的类型声明分得太细，节点运算的帮手函数用宽松类型
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type N = any;
+
+const hash = (p: N): N => fract(sin(dot(p, vec2(127.1, 311.7))).mul(43758.5453));
+/** 值噪声 */
+function noise(p: N): N {
+  const i: N = floor(p);
+  const f: N = fract(p);
+  const u: N = f.mul(f).mul(f.mul(-2).add(3));
+  return mix(
+    mix(hash(i), hash(i.add(vec2(1, 0))), u.x),
+    mix(hash(i.add(vec2(0, 1))), hash(i.add(vec2(1, 1))), u.x),
+    u.y,
+  );
+}
+
+const num = (v = 0) => uniform(v);
+const rgb = () => uniform(new THREE.Color());
+type Num = ReturnType<typeof num>;
+type Rgb3 = ReturnType<typeof rgb>;
+interface ShockU { r: Num; w: Num; a: Num; color: Rgb3; seed: Num }
+interface PillarU { t: Num; a: Num; color: Rgb3 }
 
 /** 桌面上向外扩的冲击波：前沿亮、后面拖一层淡光，边缘被噪声打碎 */
 function shockMaterial() {
-  return new THREE.ShaderMaterial({
-    transparent: true,
-    depthWrite: false,
-    blending: THREE.AdditiveBlending,
-    uniforms: { uR: { value: 0 }, uW: { value: 0.05 }, uA: { value: 0 }, uColor: { value: new THREE.Color() }, uSeed: { value: 0 } },
-    vertexShader: /* glsl */ `
-      varying vec2 vUv;
-      void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
-    fragmentShader: /* glsl */ `
-      uniform float uR, uW, uA, uSeed;
-      uniform vec3 uColor;
-      varying vec2 vUv;
-      ${NOISE_GLSL}
-      void main() {
-        vec2 p = vUv * 2.0 - 1.0;
-        float r = length(p);
-        float ang = atan(p.y, p.x) / 6.2831853 + 0.5;
-        float n = noise(vec2(ang * 24.0, uSeed)) * 0.6 + noise(vec2(ang * 61.0, uSeed * 1.7)) * 0.4;
-        float d = r - uR;
-        float front = exp(-d * d / (uW * uW));
-        float trail = (1.0 - smoothstep(0.0, 0.32, -d)) * step(d, 0.0) * 0.3;
-        float a = (front * (0.45 + 0.75 * n) + trail * (0.5 + 0.5 * n)) * uA * (1.0 - smoothstep(0.92, 1.0, r));
-        gl_FragColor = vec4(uColor * a, a);
-      }`,
-  });
+  const u: ShockU = { r: num(), w: num(0.05), a: num(), color: rgb(), seed: num() };
+  const m = new THREE.MeshBasicNodeMaterial({ transparent: true, depthWrite: false, blending: THREE.AdditiveBlending });
+  m.colorNode = Fn((): N => {
+    const p: N = uv().mul(2).sub(1);
+    const r = p.length();
+    const ang = atan(p.y, p.x).div(6.2831853).add(0.5);
+    const n = noise(vec2(ang.mul(24), u.seed)).mul(0.6).add(noise(vec2(ang.mul(61), u.seed.mul(1.7))).mul(0.4));
+    const d = r.sub(u.r);
+    const front = exp(d.mul(d).negate().div(u.w.mul(u.w)));
+    const trail = float(1).sub(smoothstep(0, 0.32, d.negate())).mul(step(d, 0)).mul(0.3);
+    const a: N = front.mul(n.mul(0.75).add(0.45)).add(trail.mul(n.mul(0.5).add(0.5)))
+      .mul(u.a).mul(float(1).sub(smoothstep(0.92, 1, r)));
+    return vec4(u.color.mul(a) as N, a);
+  })();
+  return { m, u };
 }
 
 /** 体积光柱：正对镜头的中间亮、轮廓淡，往上渐隐，光里有往上流的丝 */
 function pillarMaterial() {
-  return new THREE.ShaderMaterial({
-    transparent: true,
-    depthWrite: false,
-    side: THREE.DoubleSide,
-    blending: THREE.AdditiveBlending,
-    uniforms: { uT: { value: 0 }, uA: { value: 0 }, uColor: { value: new THREE.Color() } },
-    vertexShader: /* glsl */ `
-      varying vec2 vUv;
-      varying vec3 vN;
-      varying vec3 vV;
-      void main() {
-        vUv = uv;
-        vec4 mv = modelViewMatrix * vec4(position, 1.0);
-        vN = normalize(normalMatrix * normal);
-        vV = normalize(-mv.xyz);
-        gl_Position = projectionMatrix * mv;
-      }`,
-    fragmentShader: /* glsl */ `
-      uniform float uT, uA;
-      uniform vec3 uColor;
-      varying vec2 vUv;
-      varying vec3 vN;
-      varying vec3 vV;
-      ${NOISE_GLSL}
-      void main() {
-        float facing = abs(dot(normalize(vN), normalize(vV)));
-        float core = pow(facing, 2.2);
-        float h = vUv.y;
-        float fade = smoothstep(0.0, 0.06, h) * (1.0 - smoothstep(0.25, 1.0, h));
-        float n = noise(vec2(vUv.x * 14.0, h * 4.0 - uT * 1.6)) * 0.6 + noise(vec2(vUv.x * 33.0, h * 9.0 - uT * 2.7)) * 0.4;
-        float a = core * fade * (0.35 + 0.85 * n) * uA;
-        gl_FragColor = vec4(uColor * a, a);
-      }`,
+  const u: PillarU = { t: num(), a: num(), color: rgb() };
+  const m = new THREE.MeshBasicNodeMaterial({
+    transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending,
   });
+  m.colorNode = Fn((): N => {
+    const facing = abs(dot(normalView, positionViewDirection));
+    const core = pow(facing, 2.2);
+    const h = uv().y;
+    const fade = smoothstep(0, 0.06, h).mul(float(1).sub(smoothstep(0.25, 1, h)));
+    const n = noise(vec2(uv().x.mul(14), h.mul(4).sub(u.t.mul(1.6)))).mul(0.6)
+      .add(noise(vec2(uv().x.mul(33), h.mul(9).sub(u.t.mul(2.7)))).mul(0.4));
+    const a: N = core.mul(fade).mul(n.mul(0.85).add(0.35)).mul(u.a);
+    return vec4(u.color.mul(a) as N, a);
+  })();
+  return { m, u };
 }
 
 interface Anim { t0: number; dur: number; step: (k: number, now: number) => void; done?: () => void }
@@ -184,8 +174,8 @@ export class Vfx {
   private dustPool: Pool;
   private glintPool: Pool;
   private motes: ParticleSystem;
-  private shocks: THREE.Mesh<THREE.PlaneGeometry, THREE.ShaderMaterial>[] = [];
-  private pillars: THREE.Mesh<THREE.CylinderGeometry, THREE.ShaderMaterial>[] = [];
+  private shocks: { mesh: THREE.Mesh; u: ShockU }[] = [];
+  private pillars: { mesh: THREE.Mesh; u: PillarU }[] = [];
   private nextLight = 0;
   private live = 0;
 
@@ -285,20 +275,22 @@ export class Vfx {
     this.motes.emitter.scale.set(1, 0.45, 1);
 
     for (let i = 0; i < 4; i++) {
-      const m = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), shockMaterial());
-      m.rotation.x = -Math.PI / 2;
-      m.visible = false;
-      m.renderOrder = 8;
-      this.root.add(m);
-      this.shocks.push(m);
+      const { m, u } = shockMaterial();
+      const mesh = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), m);
+      mesh.rotation.x = -Math.PI / 2;
+      mesh.visible = false;
+      mesh.renderOrder = 8;
+      this.root.add(mesh);
+      this.shocks.push({ mesh, u });
     }
     for (let i = 0; i < 3; i++) {
-      const m = new THREE.Mesh(new THREE.CylinderGeometry(1, 1, 1, 40, 1, true), pillarMaterial());
-      m.geometry.translate(0, 0.5, 0);
-      m.visible = false;
-      m.renderOrder = 9;
-      this.root.add(m);
-      this.pillars.push(m);
+      const { m, u } = pillarMaterial();
+      const mesh = new THREE.Mesh(new THREE.CylinderGeometry(1, 1, 1, 40, 1, true), m);
+      mesh.geometry.translate(0, 0.5, 0);
+      mesh.visible = false;
+      mesh.renderOrder = 9;
+      this.root.add(mesh);
+      this.pillars.push({ mesh, u });
     }
   }
 
@@ -391,19 +383,18 @@ export class Vfx {
 
   /** 桌面冲击波 */
   shock(at: THREE.Vector3, color: string, size: number, dur = 750, delay = 0) {
-    const m = this.shocks.find(s => !s.visible) ?? this.shocks[0];
-    const u = m.material.uniforms;
-    u.uColor.value.set(color).multiplyScalar(2.2);
-    u.uSeed.value = Math.random() * 100;
+    const { mesh: m, u } = this.shocks.find(s => !s.mesh.visible) ?? this.shocks[0];
+    u.color.value.set(color).multiplyScalar(2.2);
+    u.seed.value = Math.random() * 100;
     m.position.set(at.x, 0.04, at.z);
     m.scale.setScalar(size);
     m.visible = true;
-    u.uA.value = 0;
+    u.a.value = 0;
     this.add(dur, delay, k => {
       const e = 1 - Math.pow(1 - k, 3);
-      u.uR.value = 0.08 + e * 0.84;
-      u.uW.value = 0.03 + 0.05 * k;
-      u.uA.value = Math.min(1, k * 10) * (1 - k);
+      u.r.value = 0.08 + e * 0.84;
+      u.w.value = 0.03 + 0.05 * k;
+      u.a.value = Math.min(1, k * 10) * (1 - k);
     }, () => {
       m.visible = false;
     });
@@ -411,17 +402,16 @@ export class Vfx {
 
   /** 体积光柱 */
   pillar(at: THREE.Vector3, color: string, height: number, radius: number, dur = 1300, delay = 0) {
-    const m = this.pillars.find(s => !s.visible) ?? this.pillars[0];
-    const u = m.material.uniforms;
-    u.uColor.value.set(color).multiplyScalar(1.6);
+    const { mesh: m, u } = this.pillars.find(s => !s.mesh.visible) ?? this.pillars[0];
+    u.color.value.set(color).multiplyScalar(1.6);
     m.position.set(at.x, 0, at.z);
     m.visible = true;
-    u.uA.value = 0;
+    u.a.value = 0;
     this.add(dur, delay, (k, now) => {
-      u.uT.value = now / 1000;
+      u.t.value = now / 1000;
       const grow = 1 - Math.pow(1 - Math.min(1, k * 3), 3);
       m.scale.set(radius * (0.6 + 0.4 * grow), height * grow, radius * (0.6 + 0.4 * grow));
-      u.uA.value = Math.min(1, k * 6) * Math.pow(1 - k, 1.4);
+      u.a.value = Math.min(1, k * 6) * Math.pow(1 - k, 1.4);
     }, () => {
       m.visible = false;
     });
@@ -441,11 +431,11 @@ export class Vfx {
     this.embers(at, '#ffffff', 2);
     this.dust(at, 1);
     this.glints(at, 1);
-    for (const m of [...this.shocks, ...this.pillars]) m.visible = true;
+    for (const s of [...this.shocks, ...this.pillars]) s.mesh.visible = true;
   }
 
   warmDone() {
-    for (const m of [...this.shocks, ...this.pillars]) m.visible = false;
+    for (const s of [...this.shocks, ...this.pillars]) s.mesh.visible = false;
   }
 
   update(dt: number, now: number): boolean {
