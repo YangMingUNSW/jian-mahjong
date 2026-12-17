@@ -14,11 +14,18 @@ vi.mock('../src/ui/table3d', () => ({Table3D: class {}}));
 vi.mock('../src/ui/ceremony', () => ({Ceremony: class {}}));
 afterEach(() => { vi.useRealTimers(); });
 
-it('只在主动选择时快速开局，恢复牌局不重新掷骰', () => {
-  expect(singleOpening(false,false)).toBe('full');
-  expect(singleOpening(false,true)).toBe('quick');
-  expect(singleOpening(true,false)).toBe('resume');
-  expect(singleOpening(true,true)).toBe('resume');
+it('每次新局必须单独选择，历史快速设置不代选，续局和观战免选', async () => {
+  const choose = vi.fn<() => Promise<'quick' | 'full'>>().mockResolvedValueOnce('quick').mockResolvedValueOnce('full');
+  vi.stubGlobal('localStorage', { getItem: () => '1' });
+  try {
+    expect(await singleOpening(false, false, choose)).toBe('quick');
+    expect(await singleOpening(false, false, choose)).toBe('full');
+    expect(await singleOpening(true, false, choose)).toBe('resume');
+    expect(await singleOpening(false, true, choose)).toBe('full');
+    expect(choose).toHaveBeenCalledTimes(2);
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });
 
 function tabStorage() {
@@ -29,17 +36,20 @@ function tabStorage() {
   };
 }
 
-it('新局只播一次，未出牌就刷新、首张牌后加入都直接恢复', () => {
+it('新局只播一次，未出牌就刷新、首张牌后加入都直接恢复', async () => {
   const g = new Game({seed:8});
   g.startHand();
   const tab = tabStorage();
-  expect(roomOpening(tab,'a',g)).toBe('full');
-  expect(roomOpening(tab,'a',g)).toBe('resume');
+  const choose = vi.fn(async () => 'full' as const);
+  expect(await roomOpening(tab,'a',g,choose)).toBe('full');
+  expect(await roomOpening(tab,'a',g,choose)).toBe('resume');
   g.act(g.turn,{type:'discard',tile:g.players[g.turn].hand[0]});
-  expect(roomOpening(tabStorage(),'a',g)).toBe('resume');
+  expect(await roomOpening(tabStorage(),'a',g,choose)).toBe('resume');
   g.startHand();
-  expect(roomOpening(tab,'a',g)).toBe('full');
-  expect(roomOpening(tab,'b',g)).toBe('full');
+  expect(await roomOpening(tab,'a',g,choose)).toBe('full');
+  expect(await roomOpening(tab,'b',g,choose)).toBe('full');
+  expect(choose).toHaveBeenCalledTimes(3);
+  expect(await roomOpening(tabStorage(),'a',g,async () => 'quick')).toBe('quick');
 });
 
 it.each(['fanjing','bojing'] as const)('%s 原开局按掷骰、发牌、数墩、上精、结算、下精顺序执行一次',async mode=>{
@@ -61,12 +71,20 @@ it.each(['fanjing','bojing'] as const)('%s 原开局按掷骰、发牌、数墩�
     },
     ceremony:{jing:()=>log.push('score')},
     render:(_:Game, opts?:{stage?:string})=>{if(opts?.stage)log.push(opts.stage);},
-    setBanner:vi.fn(),rerender:vi.fn(),setTing:vi.fn(),
+    setBanner:vi.fn(),rerender:vi.fn(),setTing:vi.fn(),seatLabel:vi.fn(),floatDeltas:vi.fn(),
   });
   const start=playOpening(view,g,'full');
   await vi.runAllTimersAsync();
   await start;
   expect(log).toEqual(['wall','dice','deal','count','upper','score','lower','hide']);
+  log.length=0;
+  const before = JSON.stringify(g);
+  const quick = playOpening(view,g,'quick');
+  await vi.runAllTimersAsync();
+  await quick;
+  expect(log).toEqual(['quick']);
+  expect(view.floatDeltas).toHaveBeenCalledWith(g.upperSettle!.delta);
+  expect(JSON.stringify(g)).toBe(before);
   log.length=0;
   const resume=playOpening(view,g,'resume');
   await vi.runAllTimersAsync();

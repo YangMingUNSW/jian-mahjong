@@ -259,6 +259,7 @@ async function handLoop() {
     view.selected = null;
     view.setTing(null);
     const resume = !!saved.active;
+    const opening = await singleOpening(resume, AUTO, () => view.chooseOpening(saved.mode, saved.handNo + 1));
     let hand;
     try {
       hand = beginHand(saved, g => view.table.prepareHand(g));
@@ -278,7 +279,7 @@ async function handLoop() {
     if (resume) {
       taught = hand.active.moves.filter(([seat, a]) => seat === HUMAN && a.type === 'discard').length;
     }
-    await playOpening(view, game, singleOpening(resume, !AUTO && view.quick));
+    await playOpening(view, game, opening);
     view.render(game);
     while (game.phase !== 'end') await step();
 
@@ -337,7 +338,9 @@ async function roomLoop(id: string) {
       view.table.prepareHand(game);
       view.setHint('');
       if (first && !game.result) {
-        await playOpening(view, game, roomOpening(sessionStorage, id, game));
+        const opening = await roomOpening(sessionStorage, id, game,
+          () => view.chooseOpening(game.config.mode, game.handNo, true));
+        await playOpening(view, game, opening);
       }
       await show(first ? [] : state.table.events);
       version = state.version;
