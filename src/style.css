@@ -412,31 +412,31 @@ html, body {
 }
 .welcome strong { font-size: 29px; letter-spacing: .08em; }
 .modes span { display: block; color: #deede4; font-size: 17px; line-height: 1.65; margin-top: 6px; }
-.welcome .resume, .welcome:not(:has(.resume)) [data-mode="fanjing"] {
+.welcome [data-opening="full"], .welcome .resume, .welcome:not(:has(.resume)) [data-mode="fanjing"] {
   color: #502e13;
   background: linear-gradient(150deg, #ffedba, #e9bb6a);
   border-color: #fff1ba;
   box-shadow: 0 4px 0 #966527, 0 6px 12px #0004;
 }
-.welcome:not(:has(.resume)) [data-mode="fanjing"] span { color: #614123; }
+.welcome [data-opening="full"] span, .welcome:not(:has(.resume)) [data-mode="fanjing"] span { color: #614123; }
 .welcome .resume { display: flex; width: 100%; align-items: center; gap: 14px; margin-bottom: 18px; padding: 12px 20px; }
 .resume strong { font-size: 23px; }
 .resume span:last-child { margin-left: auto; font-variant-numeric: tabular-nums; }
 .welcome button:hover { filter: brightness(1.09); }
 .welcome button:active { transform: translateY(2px); }
-.welcome label { display: inline-flex; align-items: center; gap: 10px; margin-top: 15px; min-height: 44px; font-size: 18px; cursor: pointer; }
-.welcome input { width: 20px; height: 20px; accent-color: #ffdb89; margin: 0; }
-.welcome label span { color: #b5cfc5; font-size: 16px; }
-.welcome [role=status] { position: absolute; bottom: 29px; left: 0; width: 100%; font-size: 19px; color: #ffe3a0; }
-.lobby[inert] label { visibility: hidden; }
+.welcome [role=status] { min-height: 28px; margin-top: 14px; font-size: 19px; color: #ffe3a0; }
+.opening h1 { font-size: 52px; }
+.opening p { margin: 22px 0 0; color: #c2ddd2; font-size: 18px; }
+.opening [role="dialog"]:focus { outline: none; }
+.opening button:focus-visible { outline: 3px solid #fff; outline-offset: 4px; }
 .compact .welcome { padding: 40px 32px 12px; margin-top: 38px; }
 .compact .welcome h1 { font-size: 54px; }
 .compact .welcome .tag { margin: 6px 0 15px; }
 .compact .crest { transform: translateX(-50%) scale(.78); }
 .compact .modes button { padding: 10px 4px; }
 .compact .modes span { font-size: 18px; }
-.compact .welcome label { margin-top: 10px; }
-.compact .welcome [role=status] { bottom: 21px; }
+.compact .welcome [role=status] { margin-top: 8px; }
+.compact .opening p { margin: 16px 0 8px; }
 
 .panel:has(.confirm) { width: 520px; text-align: center; }
 .panel .confirm { font-size: 18px; }

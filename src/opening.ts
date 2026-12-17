@@ -1,18 +1,24 @@
 import type { Game } from './engine/game';
 
-export type Opening = 'full' | 'quick' | 'resume';
+export type OpeningChoice = 'full' | 'quick';
+export type Opening = OpeningChoice | 'resume';
+type Choose = () => Promise<OpeningChoice>;
 
-export function singleOpening(resume: boolean, quick: boolean): Opening {
-  return resume ? 'resume' : quick ? 'quick' : 'full';
+// 先让玩家决定，再创建并保存这一局。停在选择页刷新不会凭空多出未完牌局。
+export async function singleOpening(resume: boolean, auto: boolean, choose: Choose): Promise<Opening> {
+  if (resume) return 'resume';
+  return auto ? 'full' : choose();
 }
 
-// 在第一帧之前记录本局，避免开场中途刷新或首张牌未打出时重放。
-export function roomOpening(storage: Pick<Storage,'getItem'|'setItem'>, id: string, g: Game): Opening {
+// 好友房各自选择。选好才记为已看过，演出中断或重连时不重新掷骰。
+export async function roomOpening(storage: Pick<Storage,'getItem'|'setItem'>, id: string, g: Game,
+  choose: Choose): Promise<Opening> {
   const key = 'jian-intro:' + id;
   const round = String(g.handNo);
   if (storage.getItem(key) === round) return 'resume';
+  const opening = g.phase === 'turn' && !g.discards && !g.anyCall ? await choose() : 'resume';
   storage.setItem(key, round);
-  return g.phase === 'turn' && !g.discards && !g.anyCall ? 'full' : 'resume';
+  return opening;
 }
 
 export async function playOpening(view: {

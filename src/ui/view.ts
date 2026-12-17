@@ -1,3 +1,4 @@
+import type { OpeningChoice } from '../opening';
 import type { Level } from '../ai/ai';
 import { readLocal, writeLocal } from '../storage';
 import type { Game, HandResult, HuInfo, Seat, Ting, TingWait } from '../engine/game';
@@ -202,7 +203,6 @@ export class View {
   /** 开局演完了：精框里只留本局的正副精 */
   private playing = false;
   level: Level = readLocal('jian-mahjong-level') === 'smart' ? 'smart' : 'classic';
-  quick = false;
   private clickCb: ((t: TileId) => void) | null = null;
   human: Seat = 0;
   selected: TileId | null = null;
@@ -831,6 +831,33 @@ export class View {
     return v === 'yes';
   }
 
+  chooseOpening(mode: Mode, handNo: number, room = false): Promise<OpeningChoice> {
+    const m = div('modal lobby opening', `
+      <div class="welcome" role="dialog" aria-modal="true" aria-labelledby="opening-title" tabindex="-1">
+        <div class="crest" aria-hidden="true">${[32, 31, 33].map(k => tileHtml(k)).join('')}</div>
+        <h1 id="opening-title">本局开场</h1>
+        <div class="tag">${MODE_NAME[mode]} · 第 ${handNo} 局</div>
+        <div class="modes">
+          <button data-opening="full"><strong>完整观看</strong>
+            <span>掷骰、发牌、抓牌<br>数墩翻精，结算上精</span></button>
+          <button data-opening="quick"><strong>跳过开场</strong>
+            <span>直接看手牌和上精结果<br>照常计分</span></button>
+        </div>
+        <p>${room ? '只影响你自己的画面，' : ''}下一局可以重新选择</p>
+      </div>`);
+    this.stage.append(m);
+    m.querySelector<HTMLElement>('[role="dialog"]')!.focus();
+    return new Promise(resolve => {
+      for (const choice of ['full', 'quick'] as const) {
+        m.querySelector<HTMLButtonElement>(`[data-opening="${choice}"]`)!.onclick = () => {
+          unlockAudio();
+          m.remove();
+          resolve(choice);
+        };
+      }
+    });
+  }
+
   /** 选玩法的同时预热牌桌，点下按钮时就解锁手机音效。 */
   async showStart(saved: { scores: number[]; mode: string; handNo: number; active: boolean } | null): Promise<'continue' | Mode> {
     const m = div('modal lobby', `
@@ -848,11 +875,9 @@ export class View {
             <span>没博精时只能自摸<br>博正精胡分 ×4，博副精 ×2</span></button>
         </div>
         ${import.meta.env.VITE_ROOMS ? '<a href="/friends" style="display:block;text-align:center;color:#ffdf99;font-size:20px;padding:8px">四人好友房 · 邀请入座</a>' : ''}
-        <label><input type="checkbox" ${this.quick ? 'checked' : ''}>快速开局<span>仅本桌跳过掷骰、发牌和翻精演出</span></label>
         <div role="status"></div>
       </div>`);
     this.stage.append(m);
-    const toggle = m.querySelector('input')!;
     const status = m.querySelector<HTMLElement>('[role="status"]')!;
     const choice = new Promise<'continue' | Mode>(resolve => {
       for (const btn of m.querySelectorAll('button')) {
@@ -863,7 +888,6 @@ export class View {
             m.inert = false;
             return;
           }
-          this.quick = toggle.checked;
           status.textContent = '正在准备牌桌…';
           resolve(btn.dataset.mode as 'continue' | Mode);
         };
