@@ -7,7 +7,8 @@ import { huLabels } from '../engine/scoring';
 import { Kind, kindName, kindOf, TileId } from '../engine/tiles';
 import { Ceremony } from './ceremony';
 import { fan, HuStyle, huStyle } from './huStyle';
-import { sfx, unlockAudio } from './sound';
+import { CONTACT_MS, HU_HIT_MS, MELD_MS } from './motion';
+import { cycleEffects, getEffects, snd, getVolume, isMuted, setMuted, setVolume, sfx, unlockAudio } from './sound';
 import { SyncOpts, Table3D } from './table3d';
 import { faceSvg } from './tileface';
 
@@ -141,9 +142,13 @@ function tingHtml(t: Ting, title: string, page: number): string {
       : (w.zimo ? `自摸 <b>+${paySum(w.zimo)}</b>` : '')
         + (w.dianpao ? `${w.zimo ? '<br>' : ''}点炮 <b>+${paySum(w.dianpao)}</b>` : '<br><span class="no">只能自摸</span>');
     const tags = h ? huBrief(h).split(' · ').slice(1).join(' ') : '';
+    const count = new Set([...w.zimoChoices, ...w.dianpaoChoices].map(c => c.shape)).size;
+    const compare = count > 1
+      ? `<button class="compare" data-kind="${w.kind}" aria-label="比较${kindName(w.kind)}的${count}种牌型">${count}种 ›</button>`
+      : '';
     return `<div class="w${w.left ? '' : ' none'}${w.left && top && best(w) === top && t.waits.length > 1 ? ' best' : ''}">`
       + `<div class="t">${faceSvg(w.kind)}</div><div class="left">剩 ${w.left} 张</div>`
-      + `<div class="shape">${h ? SHAPE_NAME[h.shape] : ''}</div><div class="tags">${tags}</div><div class="pts">${pts}</div></div>`;
+      + `<div class="shape">${h ? SHAPE_NAME[h.shape] : ''}</div><div class="tags">${tags}${compare}</div><div class="pts">${pts}</div></div>`;
   };
   const head = t.jingDiao
     ? `${title} · <b>精钓</b>：摸到什么都胡（只能自摸）`
@@ -152,6 +157,20 @@ function tingHtml(t: Ting, title: string, page: number): string {
     <button aria-label="上一页" data-step="-1">‹</button>${page + 1} / ${pages}<button aria-label="下一页" data-step="1">›</button>
   </div>`;
   return `<div class="th"><span>${head}</span>${pager}</div><div class="ws">${ws.map(item).join('')}</div>`;
+}
+
+/** 点同一张听牌比较所有牌型。只预览，不改变选牌或替玩家决定胡法。 */
+function waitDetails(w: TingWait): string {
+  const list = (label: string, choices: HuInfo[]) => choices.length
+    ? `<section><h4>${label}</h4>${choices.map(h =>
+      `<div><span>${huBrief(h)}</span><b>+${paySum(h)}</b></div>`).join('')}</section>`
+    : '';
+  return `<div class="th"><span>${kindName(w.kind)} · 剩 ${w.left} 张</span>
+    <button class="back" data-back>‹ 返回听牌</button></div>
+    <div class="wait-detail">${tileHtml(w.kind)}
+      ${list(w.dianpao ? '自摸' : '只能自摸', w.zimoChoices)}
+      ${list('点炮 · 按闲家放炮估算', w.dianpaoChoices)}
+    </div>`;
 }
 
 export class View {
@@ -183,12 +202,12 @@ export class View {
   /** 开局演完了：精框里只留本局的正副精 */
   private playing = false;
   level: Level = readLocal('jian-mahjong-level') === 'smart' ? 'smart' : 'classic';
-  quick = readLocal('jian-mahjong-quick') === '1';
+  quick = false;
   private clickCb: ((t: TileId) => void) | null = null;
   human: Seat = 0;
   selected: TileId | null = null;
   lastDiscard: TileId | null = null;
-  onMenu: ((what: 'rules' | 'sound' | 'quality' | 'restart') => void) | null = null;
+  onMenu: ((what: 'rules' | 'quality' | 'restart') => void) | null = null;
 
   constructor(root: HTMLElement) {
     const gl = div('gl');
@@ -208,8 +227,25 @@ export class View {
     this.banner = div('banner');
     // 菜单平时收成一个小按钮，点开才有规则、音效、画质、电脑和重开
     const menu = div('menu', '<button class="mt" aria-label="菜单">☰</button><div class="ml">'
-      + '<button data-m="rules">规则</button><button data-m="sound">音效</button>'
-      + '<button data-m="quality">画质</button><button data-m="level"></button><button data-m="restart">重开</button></div>');
+      + '<button data-m="rules">规则</button>'
+      + '<div class="volume"><button data-m="sound"></button><input type="range" min="0" max="100" aria-label="音量"></div>'
+      + '<button data-m="effects"></button><button data-m="quality">画质</button><button data-m="level"></button><button data-m="restart">重开</button></div>');
+    const sound = menu.querySelector<HTMLButtonElement>('[data-m="sound"]')!;
+    const slider = menu.querySelector<HTMLInputElement>('.volume input')!;
+    const effects = menu.querySelector<HTMLButtonElement>('[data-m="effects"]')!;
+    const syncVolume = () => {
+      sound.textContent = isMuted() ? '音效 · 关' : `音效 · ${getVolume()}%`;
+      sound.setAttribute('aria-label', isMuted() ? '打开音效' : '静音');
+      effects.textContent = `演出 · ${getEffects()}%`;
+      slider.value = String(getVolume());
+    };
+    syncVolume();
+    slider.oninput = () => {
+      unlockAudio();
+      setVolume(slider.valueAsNumber);
+      syncVolume();
+    };
+    slider.onchange = () => sfx('tile');
     const level = menu.querySelector<HTMLButtonElement>('[data-m="level"]')!;
     const levelText = () => `电脑 · ${this.level === 'smart' ? '进阶' : '经典'}`;
     level.textContent = levelText();
@@ -220,8 +256,22 @@ export class View {
         menu.classList.toggle('open');
         return;
       }
-      menu.classList.remove('open');
       const m = b.dataset.m;
+      if (m === 'effects') {
+        unlockAudio();
+        cycleEffects();
+        syncVolume();
+        snd.stamp();
+        return;
+      }
+      if (m === 'sound') {
+        unlockAudio();
+        setMuted(!isMuted());
+        syncVolume();
+        if (!isMuted()) sfx('tile');
+        return;
+      }
+      menu.classList.remove('open');
       if (m === 'level') {
         this.level = this.level === 'smart' ? 'classic' : 'smart';
         level.textContent = levelText();
@@ -229,7 +279,7 @@ export class View {
         this.callout(null, levelText(), 'small');
         return;
       }
-      if (m) this.onMenu?.(m as 'rules' | 'sound' | 'quality' | 'restart');
+      if (m) this.onMenu?.(m as 'rules' | 'quality' | 'restart');
     });
     // 点别处收起
     document.addEventListener('pointerdown', e => {
@@ -390,8 +440,15 @@ export class View {
     this.tingPage = (page + pages) % pages;
     panel.innerHTML = tingHtml(ting, title, this.tingPage);
     panel.onclick = e => {
-      const step = (e.target as HTMLElement).closest('button')?.dataset.step;
+      const button = (e.target as HTMLElement).closest('button');
+      if (!button) return;
+      const { step, kind, back } = button.dataset;
       if (step) this.showTing(ting, title, this.tingPage + Number(step));
+      else if (back !== undefined) this.showTing(ting, title, this.tingPage);
+      else if (kind !== undefined) {
+        const wait = ting.waits.find(w => w.kind === Number(kind));
+        if (wait) panel.innerHTML = waitDetails(wait);
+      }
     };
   }
 
@@ -457,13 +514,22 @@ export class View {
       ], { duration: 1000, easing: 'ease-out' }).onfinish = () => e.remove();
       return;
     }
-    const dur = hu ? 2000 : small ? 1100 : 1250;
+    const dur = hu ? 1700 : small ? 1100 : 1150;
+    const hit = (hu ? HU_HIT_MS : small ? 110 : cls === 'bo' ? CONTACT_MS : MELD_MS) / dur;
+    // 胡字在中间落定，镜头推近后退到空处，让出整副手牌。
+    const pos = seat === null ? 0 : this.posOf(seat);
+    const dx = hu ? [0, 265, 0, -265][pos] * k : 0;
+    const dy = hu ? [-112, 90, 153, 90][pos] * k : 0;
+    const center = 'translate(-50%,-50%)';
+    const aside = `${center} translate(${dx}px,${dy}px) scale(${hu ? 0.66 : 1})`;
     e.animate([
-      { opacity: 0, transform: 'translate(-50%,-50%)' },
-      { opacity: 1, transform: 'translate(-50%,-50%)', offset: 0.06 },
-      { opacity: 1, transform: 'translate(-50%,-50%)', offset: 0.8 },
-      { opacity: 0, transform: 'translate(-50%,-62%)' },
-    ], { duration: dur, easing: 'ease-out' }).onfinish = () => e.remove();
+      { opacity: 0, transform: center },
+      { opacity: 1, transform: center, offset: 0.06 },
+      { opacity: 1, transform: center, offset: 0.22, easing: 'cubic-bezier(.34,0,.16,1)' },
+      { opacity: 1, transform: aside, offset: 0.5 },
+      { opacity: 1, transform: aside, offset: 0.76 },
+      { opacity: 0, transform: aside + ' translateY(-12%)' },
+    ], { duration: dur }).onfinish = () => e.remove();
     // 先刷一笔墨，字再砸下来，然后一道光扫过
     e.querySelector('.rays')?.animate([
       { transform: 'translate(-50%,-50%) scale(.3) rotate(0deg)', opacity: 0 },
@@ -477,13 +543,13 @@ export class View {
       { clipPath: 'inset(0 0 0 0)' },
     ], { duration: dur, easing: 'cubic-bezier(.2,.8,.2,1)' });
     e.querySelector('.word')!.animate([
-      { transform: 'scale(1.9)', filter: 'blur(12px)', opacity: 0 },
-      { transform: 'scale(1.9)', filter: 'blur(12px)', opacity: 0, offset: small ? 0 : 0.08 },
-      { transform: 'scale(0.93)', filter: 'blur(0px)', opacity: 1, offset: small ? 0.16 : 0.22 },
-      { transform: 'scale(1)', filter: 'blur(0px)', opacity: 1, offset: small ? 0.24 : 0.3 },
+      { transform: 'scale(1.65) rotate(-5deg)', filter: 'blur(7px)', opacity: 0, offset: 0, easing: 'cubic-bezier(.55,0,.75,.35)' },
+      { transform: 'scale(.94) rotate(1deg)', filter: 'blur(0px)', opacity: 1, offset: hit, easing: 'ease-out' },
+      { transform: 'scale(1.035)', opacity: 1, offset: hit + 0.055 },
+      { transform: 'scale(1)', opacity: 1, offset: hit + 0.14 },
       { transform: 'scale(1)', filter: 'blur(0px)', opacity: 1, offset: 0.82 },
-      { transform: 'scale(1.06)', filter: 'blur(4px)', opacity: 0 },
-    ], { duration: dur, easing: 'ease-out' });
+      { transform: 'scale(1.04)', filter: 'blur(3px)', opacity: 0 },
+    ], { duration: dur, fill: 'backwards' });
     e.querySelector('b')!.animate([
       { backgroundPosition: '100% 0' },
       { backgroundPosition: '100% 0', offset: 0.28 },
@@ -517,17 +583,20 @@ export class View {
 
   /** 打出精：牌落地后放光柱 */
   fxBo(tile: TileId) {
-    setTimeout(() => this.table.fxBo(tile), 300);
+    setTimeout(() => {
+      sfx('bo');
+      this.table.fxBo(tile);
+    }, CONTACT_MS);
   }
 
   /** 杠的特效，等牌落下去再放 */
   fxGang(tiles: TileId[], kind: 'ming' | 'an' | 'jing') {
-    setTimeout(() => this.table.fxGang(tiles, kind), 260);
+    setTimeout(() => this.table.fxGang(tiles, kind), MELD_MS);
   }
 
   /** 胡牌：from 是放炮或被抢杠的人，自摸为 null */
   fxHu(tile: TileId, st: HuStyle, from: Seat | null) {
-    this.flash();
+    setTimeout(() => this.flash(), HU_HIT_MS);
     this.table.fxHu(tile, st, from === null ? null : this.posOf(from));
   }
 
@@ -582,7 +651,6 @@ export class View {
 
     this.setBanner(title, `${g.dice[0]} + ${g.dice[1]} = ${n} 点 · 发牌`);
     this.render(g, { stage: 'deal', hideJing: true, jingShown: 0 });
-    for (let b = 0; b < 17; b++) setTimeout(() => sfx('draw'), 150 + b * 170);
     await sleep(3400);
 
     this.setBanner(title, `从牌尾数第 ${n} 墩翻精`);
@@ -771,7 +839,7 @@ export class View {
         <h1>吉安麻将</h1>
         <div class="tag">一人对战三家电脑</div>
         ${saved ? `<button class="resume" data-mode="continue">
-          <strong>${saved.active ? '恢复牌局' : '接着打'}</strong><span>${saved.mode} · 第 ${saved.handNo + 1} 局</span>
+          <strong>${saved.active ? '恢复牌局（不重播开局）' : '接着打'}</strong><span>${saved.mode} · 第 ${saved.handNo + 1} 局</span>
           <span>${saved.active ? '开局前　' : ''}${saved.scores.map((v, i) => `${NAMES[i]} ${v}`).join('　')}</span></button>` : ''}
         <div class="modes">
           <button data-mode="fanjing"><strong>${saved ? '新开 · ' : ''}上下翻精</strong>
@@ -779,7 +847,8 @@ export class View {
           <button data-mode="bojing"><strong>${saved ? '新开 · ' : ''}博精</strong>
             <span>没博精时只能自摸<br>博正精胡分 ×4，博副精 ×2</span></button>
         </div>
-        <label><input type="checkbox" ${this.quick ? 'checked' : ''}>快速开局<span>跳过掷骰和发牌特写</span></label>
+        ${import.meta.env.VITE_ROOMS ? '<a href="/friends" style="display:block;text-align:center;color:#ffdf99;font-size:20px;padding:8px">四人好友房 · 邀请入座</a>' : ''}
+        <label><input type="checkbox" ${this.quick ? 'checked' : ''}>快速开局<span>仅本桌跳过掷骰、发牌和翻精演出</span></label>
         <div role="status"></div>
       </div>`);
     this.stage.append(m);
@@ -795,7 +864,6 @@ export class View {
             return;
           }
           this.quick = toggle.checked;
-          writeLocal('jian-mahjong-quick', this.quick ? '1' : '0');
           status.textContent = '正在准备牌桌…';
           resolve(btn.dataset.mode as 'continue' | Mode);
         };

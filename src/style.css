@@ -168,6 +168,22 @@ html, body {
 .menu.open .ml { display: flex; animation: pop .16s ease-out; }
 .menu .ml button { border-color: transparent; background: transparent; white-space: nowrap; text-align: center; }
 .menu .ml button:hover { background: rgba(255,214,120,.12); }
+.menu .volume {
+  display: grid;
+  justify-items: stretch;
+  padding-bottom: 3px;
+  border-block: 1px solid rgba(214,178,104,.18);
+}
+.menu .volume input {
+  width: 106px;
+  height: 24px;
+  justify-self: center;
+  margin: 0 8px;
+  accent-color: #efbd66;
+  cursor: pointer;
+  touch-action: none;
+}
+.compact .menu .volume input { width: 135px; height: 32px; }
 .menu .mt { width: 34px; height: 28px; padding: 0; font-size: 16px; line-height: 1; }
 .menu.open .mt { border-color: #ffd36b; color: #ffe08a; }
 .menu button {
@@ -514,7 +530,18 @@ html, body {
   cursor: pointer;
 }
 .tingpanel button:active { background: #486d58; }
-.tingpanel .ws .w { flex: 1 0 auto; }
+.tingpanel .ws .w { position: relative; flex: 1 0 auto; }
+.tingpanel .compare, .tingpanel .back { width: auto; font: inherit; font-weight: 700; }
+.tingpanel .compare { height: auto; padding: 0 8px; background: #ffdb86; color: #382608; border: none; }
+.tingpanel .tags { white-space: nowrap; }
+.tingpanel .tags:not(:empty) .compare { margin-inline: 2px; }
+.tingpanel .compare::after { content: ""; position: absolute; inset: 0; }
+.tingpanel .back { padding: 0 12px; }
+.tingpanel .wait-detail { display: flex; align-items: center; gap: 16px; padding: 6px 4px; }
+.wait-detail section { flex: 1 0 auto; min-width: 175px; white-space: nowrap; }
+.wait-detail h4 { margin: 0 0 5px; color: #b9cec1; font-weight: 500; }
+.wait-detail section div { display: flex; justify-content: space-between; gap: 18px; line-height: 1.8; }
+.wait-detail b { color: #ffdb86; font-variant-numeric: tabular-nums; }
 .actions:not(:empty) ~ .tingpanel { top: calc(100% * 450 / 720); }
 .actions:not(:empty) ~ .hint { top: calc(100% * 456 / 720); }
 .hint:not(:empty) { border-radius: 8px; background: #100f0bcc; padding: 3px 12px; }

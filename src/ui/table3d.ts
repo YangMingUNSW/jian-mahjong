@@ -6,7 +6,8 @@ import { HuStyle, huMoment, Motif, Tier } from './huStyle';
 import { Dice } from './dice3d';
 import { Post } from './post3d';
 import { Box, CONSOLE_H, Room } from './scene3d';
-import { sfx, snd } from './sound';
+import { discardMotion, DISCARD_MS, DRAW_DELAY_MS, DRAW_MS, HU_HIT_MS, MELD_MS, SEAT_PAN } from './motion';
+import { gangSound, sfx, winSound } from './sound';
 import { Vfx } from './vfx3d';
 import { Glow, TD, TH, TileKit, TileParts, TW } from './tiles3d';
 
@@ -50,6 +51,9 @@ interface Target extends Pose {
   hidden?: boolean;
   pick?: boolean;
   river?: boolean;
+  pos?: number;
+  cue?: 'deal' | 'draw' | 'clack' | 'tile';
+  lift?: boolean;
   /** 中控台上摆着看的精牌，不发光 */
   display?: boolean;
   /** 在牌墙里：换墩时直接挪过去（背面都一样，看不出来），不用飞 */
@@ -62,7 +66,7 @@ interface Target extends Pose {
 }
 /** 推倒：绕倒下那一侧的底边转；布局给的终点和纯转出来的位置差一点，边倒边挪过去 */
 interface Fall { pivot: THREE.Vector3; axis: THREE.Vector3; corr: THREE.Vector3 }
-interface Tween { from: Pose; to: Pose; t0: number; dur: number; arc: number; wait: boolean; land: boolean; fall: Fall | null; hit: boolean }
+interface Tween { from: Pose; to: Target; t0: number; dur: number; arc: number; wait: boolean; fall: Fall | null; hit: boolean }
 interface Tile extends TileParts {
   id: TileId;
   cur: Pose;
@@ -158,6 +162,8 @@ export class Table3D {
   private tiles: Tile[] = [];
   private marker: THREE.Group;
   private markerY = -1;
+  private markerStart = 0;
+  private lastClack = 0;
   private anims: Anim[] = [];
   private pickIds = new Set<TileId>();
   private picking = false;
@@ -200,7 +206,7 @@ export class Table3D {
     this.fx.setAmbient(this.high);
     this.fx.camera = this.camera;
     sc.add(this.fx.root, this.dice.root);
-    this.dice.onHit = () => sfx('clack');
+    this.dice.onHit = (pan, strength) => sfx('dice', pan, strength);
 
     // 手机省电模式开局只生成 256 宽的牌面，两种画质共用到本次退出。
     this.kit = new TileKit(phone && !this.high ? 256 : 512);
@@ -394,8 +400,11 @@ export class Table3D {
       const s = me ? this.meScale : 1;
       const hz = me ? ME_Z : HAND_Z;
       const step = (TW + GAP) * s;
-      const drawn = g.phase === 'turn' && g.turn === seat && g.lastDrawn !== null && pl2.hand.includes(g.lastDrawn)
-        ? g.lastDrawn : null;
+      // 胡牌时把最后那张留在单独的摸牌位，点炮、自摸都能直接看出来。
+      const hu = g.result?.hu;
+      const drawn = hu?.winner === seat ? hu.tile
+        : g.phase === 'turn' && g.turn === seat && g.lastDrawn !== null && pl2.hand.includes(g.lastDrawn)
+          ? g.lastDrawn : null;
       const hand = pl2.hand.filter(t => t !== drawn).sort((a, b) => wildRank(a) - wildRank(b) || a - b);
       const flat = !me && !!o.reveal;
       const yStand = me ? (TH / 2) * s * Math.cos(TILT) + (TD / 2) * s * Math.sin(TILT) : TH / 2;
@@ -404,20 +413,34 @@ export class Table3D {
         let tg: Target;
         if (flat) {
           tg = this.put(pos, xx, TD / 2, hz, Q_FLAT);
-          tg.delay = i * 0.045;
+          // 胡家先推，其余各家稍后跟上。每三张响一次，避免同一帧几十声叠加。
+          const first = g.result?.hu?.winner ?? g.dealer;
+          tg.delay = ((seat - first + 4) % 4) * 0.065 + i * 0.035;
           tg.fall = true;
-          tg.dur = 430;
+          tg.dur = 390;
+          if (i % 3 === 0) tg.cue = 'clack';
         } else {
           const lift = me && t === o.selected ? 0.6 : me && this.picking && t === this.hover ? 0.18 : 0;
           tg = this.put(pos, xx, yStand + lift, hz, me ? Q_ME : Q_STAND, s);
           tg.hidden = !me;
           tg.pick = me;
+          tg.lift = me && t === o.selected;
         }
+        tg.pos = pos;
         const k = pl.slotOf.get(t);
         if (o.stage === 'deal' && k !== undefined) {
-          tg.delay = dealDelay(k);
+          tg.delay = dealDelay(k) + (k < 48 ? (k % 4) * 0.012 : 0);
           tg.dur = 400;
-          tg.arc = 1.5;
+          tg.arc = 2.1;
+          if (k >= 48 || k % 4 === 0) tg.cue = 'deal';
+        } else if (t === hu?.tile && !o.reveal) {
+          tg.dur = HU_HIT_MS;
+          tg.arc = 2.3;
+        } else if (!o.stage && t === drawn && this.tiles[t].wall) {
+          tg.delay = (g.afterKong ? MELD_MS : DRAW_DELAY_MS) / 1000;
+          tg.dur = DRAW_MS;
+          tg.arc = 2.5;
+          tg.cue = 'draw';
         }
         m.set(t, tg);
       };
@@ -438,6 +461,7 @@ export class Table3D {
           const z = hz + (me ? 0.35 : 0) + (side ? (TH - TW) / 2 : 0);
           const tg = this.put(pos, x + w / 2, TD / 2, z, down ? Q_DOWN : side ? Q_SIDE : Q_FLAT);
           tg.hidden = down;
+          tg.dur = MELD_MS;
           m.set(t, tg);
           x += w + 0.02;
         });
@@ -455,6 +479,13 @@ export class Table3D {
         const tg = this.put(pos, (col - 2.5) * (TW + GAP) + jit * 0.004, TD / 2, RIVER_Z + row * (TH + 0.03),
           qa(Y, jit * 0.005).multiply(Q_FLAT));
         tg.river = true;
+        tg.pos = pos;
+        // 结算亮完精后也会回到牌河，那次不用响。
+        if (!o.stage && t === o.lastDiscard) {
+          tg.cue = 'tile';
+          tg.dur = DISCARD_MS;
+          tg.arc = 1.9;
+        }
         m.set(t, tg);
       });
     }
@@ -534,8 +565,10 @@ export class Table3D {
 
   sync(g: Game, o: SyncOpts) {
     if (!this.plan || this.plan.handNo !== g.handNo) this.prepareHand(g);
-    this.lastSync = { g, o };
     const now = performance.now();
+    // 慢帧时，先补完上一次出牌的落点，再让吃碰等新动作接管。
+    this.stepTiles(now);
+    this.lastSync = { g, o };
     if (o.stage === 'wall' || o.stage === 'quick') {
       for (const t of this.tiles) {
         t.tgt = null;
@@ -584,10 +617,11 @@ export class Table3D {
     }
     const ld = o.lastDiscard ?? null;
     const lt = ld !== null ? tg.get(ld) : undefined;
-    this.marker.visible = !!lt?.river;
+    const flight = ld === null ? null : this.tiles[ld].tw;
+    this.marker.visible = !!lt?.river && (!flight || flight.hit);
     if (lt?.river) {
       this.marker.position.set(lt.p.x, 0, lt.p.z);
-      this.markerY = TD + 0.7;
+      this.markerY = TD + 1.03;
     }
 
     const human = o.human;
@@ -616,10 +650,10 @@ export class Table3D {
   private tween(t: Tile, to: Target, t0: number, spawn: boolean) {
     const from = pose(t.cur.p, t.cur.q, t.cur.s);
     const d = from.p.distanceTo(to.p);
-    const dur = to.dur ?? (spawn ? 460 : Math.min(520, 150 + d * 24));
+    const dur = to.dur ?? (spawn ? 460 : Math.min(to.pick ? DISCARD_MS : 520, 135 + d * 24));
     const arc = to.arc ?? (spawn ? 1.8 : d > 2.5 ? Math.min(2.6, 0.4 + d * 0.12) : 0);
     const fall = to.fall && !spawn ? topple(from, to) : null;
-    t.tw = { from, to: pose(to.p, to.q, to.s), t0, dur, arc: fall ? 0 : arc, wait: spawn, land: !!to.river && !spawn, fall, hit: false };
+    t.tw = { from, to, t0, dur, arc, wait: spawn, fall, hit: false };
     t.root.visible = !spawn || t0 <= performance.now();
   }
 
@@ -635,7 +669,10 @@ export class Table3D {
     busy = this.dice.update(now) || busy;
     busy = this.stepCamera(now) || busy;
     busy = this.post.busy || busy;
-    if (this.marker.visible) this.marker.position.y = this.markerY + Math.sin(now / 260) * 0.12;
+    if (this.marker.visible) {
+      const age = Math.max(0, now - this.markerStart);
+      this.marker.position.y = this.markerY + Math.sin(age / 260) * 0.12 + 0.55 * Math.exp(-age / 90);
+    }
     // 高画质一直画（精牌的金边在呼吸、颗粒在动）；省电模式只在有东西动的时候画
     // 贴图没加载完之前不画，免得先按没有贴图的材质编译一遍着色器
     if (this.loaded && (this.high || busy || now < this.awake)) this.post.render(now);
@@ -646,6 +683,7 @@ export class Table3D {
   }
 
   private stepTiles(now: number) {
+    let drawSeat: number | undefined;
     let busy = false;
     for (const t of this.tiles) {
       const tw = t.tw;
@@ -657,49 +695,58 @@ export class Table3D {
       }
       t.root.visible = true;
       const k = Math.min(1, (now - tw.t0) / tw.dur);
-      const e = ease(k);
+      const to = tw.to;
+      const pos = to.pos ?? 0;
+      let e = ease(k);
       if (tw.fall) {
         const th = fallAngle(k);
         const f = tw.fall;
         t.cur.p.copy(tw.from.p).sub(f.pivot).applyAxisAngle(f.axis, th).add(f.pivot).addScaledVector(f.corr, e);
-        t.cur.q.slerpQuaternions(tw.from.q, tw.to.q, th / (Math.PI / 2));
+        t.cur.q.slerpQuaternions(tw.from.q, to.q, th / (Math.PI / 2));
         if (!tw.hit && k >= FALL_HIT) {
           tw.hit = true;
-          if (t.id % 2) sfx('clack');
+          if (to.cue === 'clack' && now - this.lastClack > 38) {
+            this.lastClack = now;
+            sfx('clack', SEAT_PAN[pos], 0.8);
+          }
+        }
+      } else if (to.cue === 'tile' && !tw.wait) {
+        const m = discardMotion(k);
+        e = m.travel;
+        t.cur.p.lerpVectors(tw.from.p, to.p, e);
+        t.cur.p.y += tw.arc * m.lift + m.rock * TH / 2;
+        t.cur.q.slerpQuaternions(tw.from.q, to.q, m.turn);
+        if (m.rock) t.cur.q.multiply(qa(X, m.rock));
+        if (m.landed && !tw.hit) {
+          tw.hit = true;
+          sfx('tile', SEAT_PAN[pos], pos === 0 ? 1 : 0.84);
+          this.fx.dust(to.p, 4);
+          if (this.lastSync?.o.lastDiscard === t.id) {
+            this.markerStart = now;
+            this.marker.visible = true;
+          }
         }
       } else {
-        t.cur.p.lerpVectors(tw.from.p, tw.to.p, e);
-        t.cur.p.y += tw.arc * Math.sin(Math.PI * Math.min(1, k * 1.1));
-        t.cur.q.slerpQuaternions(tw.from.q, tw.to.q, e);
+        const draw = to.cue === 'draw';
+        if (draw) e = k * k * (3 - 2 * k);
+        if (to.lift && !tw.wait) e += 1.25 * k * (1 - k) ** 2;
+        t.cur.p.lerpVectors(tw.from.p, to.p, e);
+        t.cur.p.y += tw.arc * Math.sin(Math.PI * Math.min(1, k * (draw ? 1 : 1.1)));
+        t.cur.q.slerpQuaternions(tw.from.q, to.q, e);
+        if (!tw.hit && (to.cue === 'deal' || to.cue === 'draw') && k >= (draw ? 0.7 : 0.97)) {
+          tw.hit = true;
+          if (draw) drawSeat = pos;
+          else sfx('deal', SEAT_PAN[pos], pos === 0 ? 1 : 0.7);
+        }
+        if (to.river && k === 1 && this.lastSync?.o.lastDiscard === t.id) this.marker.visible = true;
       }
-      t.cur.s = tw.from.s + (tw.to.s - tw.from.s) * e;
+      t.cur.s = tw.from.s + (to.s - tw.from.s) * e;
       this.apply(t);
-      if (k >= 1) {
-        t.tw = null;
-        if (tw.land) this.land(t);
-      }
+      if (k >= 1) t.tw = null;
     }
+    // 同帧先登记落牌，让摸牌避开落桌起音，不受遍历牌序影响。
+    if (drawSeat !== undefined) sfx('draw', SEAT_PAN[drawSeat], drawSeat === 0 ? 1 : 0.7);
     return busy;
-  }
-
-  /** 打出的牌落进牌河：拍一声、扬起一点灰、晃一下再停稳 */
-  private land(t: Tile) {
-    sfx('tile');
-    this.fx.dust(t.cur.p, 4);
-    const axis = new THREE.Vector3(Math.random() - 0.5, 0, Math.random() - 0.5).normalize();
-    const q = new THREE.Quaternion();
-    this.anims.push({
-      t0: performance.now(),
-      dur: 340,
-      step: k => {
-        const a = 0.06 * Math.exp(-k * 4.5) * Math.sin(k * Math.PI * 3.2);
-        q.setFromAxisAngle(axis, a);
-        t.root.quaternion.copy(t.cur.q).premultiply(q);
-        t.root.position.y = t.cur.p.y + Math.abs(a) * 0.5;
-      },
-      done: () => this.apply(t),
-    });
-    this.wake(1300);
   }
 
   /** 冲击波扫过：附近的牌按离中心的远近依次被震起来一点，歪一下再落回原位 */
@@ -768,14 +815,16 @@ export class Table3D {
     const look = this.lookBase.clone().add(this.lookOff);
     let busy = false;
     if (this.shakeAmp > 0) {
-      const k = (now - this.shakeT0) / 560;
+      const k = Math.max(0, (now - this.shakeT0) / 460);
       if (k >= 1) {
         this.shakeAmp = 0;
       } else {
         const a = this.shakeAmp * (1 - k) ** 2;
-        c.position.x += (Math.random() - 0.5) * a;
-        c.position.y += (Math.random() - 0.5) * a;
-        look.x += (Math.random() - 0.5) * a * 0.4;
+        // 有衰减的回震，幅度和频率不随帧率变化。
+        const side = Math.sin(k * Math.PI * 7);
+        c.position.x += side * a * 0.28;
+        c.position.y -= Math.sin(k * Math.PI * 9) * a * 0.48;
+        look.x -= side * a * 0.13;
         busy = true;
       }
     }
@@ -1006,7 +1055,7 @@ export class Table3D {
 
   /** 胡家推倒的牌从左到右依次亮一下金边 */
   private sweep(hand: TileId[]) {
-    const ids = [...hand].sort((a, b) => this.tilePos(a).x - this.tilePos(b).x);
+    const ids = [...hand].sort((a, b) => this.screenPos(a).x - this.screenPos(b).x);
     ids.forEach((id, i) => {
       const t = this.tiles[id];
       setTimeout(() => {
@@ -1015,7 +1064,7 @@ export class Table3D {
         setTimeout(() => {
           if (t.glow === Glow.Sel) this.kit.setGlow(t, Glow.None);
         }, 700);
-      }, 400 + i * 70);
+      }, 365 + i * 52);
     });
   }
 
@@ -1073,6 +1122,7 @@ export class Table3D {
     for (const t of tiles) at.add(this.tilePos(t));
     at.divideScalar(tiles.length);
     const low = at.clone().setY(0.35);
+    gangSound(kind);
     if (kind === 'ming') {
       this.fx.flash(at, '#ffd27a', 34, 800);
       this.fx.pillar(at, '#ffc95a', 3.2, 0.5, 700);
@@ -1080,9 +1130,6 @@ export class Table3D {
       this.fx.sparks(low, '#ffd590', 60, [2.5, 7], 2.4);
       this.fx.dust(at, 8);
       this.shake(0.3);
-      snd.drum(0, 0.6, 62);
-      snd.smallGong(0.04, 0.16);
-      snd.cymbal(0.03, 0.07, 0.9);
     } else if (kind === 'an') {
       this.fx.flash(at, '#8f6cff', 24, 1000);
       this.fx.shock(at, '#a48aff', 4.2, 800);
@@ -1090,8 +1137,6 @@ export class Table3D {
       this.fx.embers(at, '#bba4ff', 30, 1.5);
       this.fx.dust(at, 10, '#9a8cbc');
       this.shake(0.22);
-      snd.drum(0, 0.7, 46);
-      snd.gong(0.06, true, 0.2);
     } else {
       this.fx.flash(at, '#ffcf6a', 46, 1000);
       this.fx.pillar(at, '#ffc95a', 5, 0.6, 1000);
@@ -1100,9 +1145,6 @@ export class Table3D {
       this.fx.sparks(low, '#ffe0a0', 90, [3, 8], 2.6);
       this.fx.glints(at, 8, '#fff0c8', 2.6, 1.4);
       this.shake(0.35);
-      snd.drum(0, 0.7, 58);
-      snd.gong(0.05, false, 0.3);
-      snd.cymbal(0.05, 0.1, 1.4);
     }
     this.wake(2400);
   }
@@ -1120,16 +1162,15 @@ export class Table3D {
     const at = this.tilePos(tile);
     const T = st.tier;
     const has = (m: Motif) => st.motifs.includes(m);
-    this.focus(has('qixing') ? 700 : 900 + T * 300);
-    this.dim(T >= 3 ? 0.22 : 0.4, huMoment(st) + 300);
+    this.focus(has('qixing') ? 700 : 1000 + T * 300);
+    this.dim(T >= 3 ? 0.3 : 0.52, huMoment(st) + 300);
     if (from !== null) {
       const src = this.put(from, 0, 0.6, RIVER_Z + 2.2, Q_FLAT).p;
       this.fx.bolt(src, at.clone().setY(at.y + 0.4), has('qianggang') ? '#ff4a30' : '#ffb45a');
       this.fx.flash(src, has('qianggang') ? '#ff6a4a' : '#ffb070', 45, 650);
-      snd.whoosh(0, 0.3, 0.26);
     }
-    this.huSound(T);
-    setTimeout(() => this.huBurst(at, T), 260);
+    winSound(T);
+    setTimeout(() => this.huBurst(at, T), HU_HIT_MS);
     if (T >= 3) this.huFireworks(T);
     if (T >= 4) {
       setTimeout(() => this.fx.confetti(new THREE.Vector3(0, 14, 2), 320, 7), 1000);
@@ -1147,43 +1188,24 @@ export class Table3D {
     this.wake(huMoment(st) + 3000);
   }
 
-  /** 胡牌的锣鼓：一档鼓 + 小锣，二档加钹，三档鼓点赶上去砸大锣，四档再放一挂鞭炮 */
-  private huSound(T: Tier) {
-    const hit = 0.26;
-    if (T >= 3) snd.roll(0, 7, hit);
-    snd.drum(hit, 0.55 + 0.1 * T, T >= 3 ? 50 : 62);
-    if (T >= 2) snd.cymbal(hit, 0.16 + 0.05 * T);
-    if (T >= 3) snd.gong(hit, T >= 4, 0.42 + 0.04 * T);
-    else snd.smallGong(hit, 0.28);
-    snd.gliss(hit + 0.05, 6 + 2 * T, 3, 1, 0.05, 0.2);
-    if (T >= 3) {
-      snd.cymbal(1.1, 0.2);
-      snd.smallGong(1.16, 0.22);
-    }
-    if (T >= 4) {
-      snd.crackers(1.0, 3.4, 26);
-      snd.gong(1.7, false, 0.4);
-    }
-  }
-
   /** 胡的那张牌上炸开：闪光、冲击波、光柱、火花、余烬，周围的牌跳起来 */
   private huBurst(at: THREE.Vector3, T: Tier) {
     const k = [0, 0.75, 1, 1.25, 1.5][T];
     const [x, y] = this.screenUv(at);
-    this.post.wave(x, y, 1000);
-    this.post.aberrate();
+    this.post.wave(x, y, 480 + T * 115);
+    if (T >= 3) this.post.aberrate();
     this.post.pump(0.1 + 0.1 * T, T >= 3 ? 0.3 : 0.12, 1800 + T * 600);
-    this.fx.flash(at, '#fff0d0', 110 * k, 1700);
-    this.fx.flash(at, '#ff9a4a', 50 * k, 2300, 120);
+    this.fx.flash(at, '#fff0d0', 72 * k, 550 + T * 105);
+    this.fx.flash(at, '#ff9a4a', 28 * k, 950 + T * 120, 120);
     this.fx.shock(at, '#ffd77a', 7 + 1.5 * T, 1050);
     this.fx.shock(at, '#ff8a4a', 4.5 + T, 950, 140);
-    this.fx.pillar(at, '#ffd36b', 9 + 2.5 * T, 0.6 + 0.12 * T, 2000);
+    this.fx.pillar(at, '#ffd36b', 7 + 2.5 * T, 0.35 + 0.13 * T, 740 + T * 220);
     this.fx.sparks(at.clone().setY(0.5), '#fff1c4', 140 + 50 * T, [4, 9 + T], 3.6);
     this.fx.sparks(at.clone().setY(0.5), '#ff9a4a', 70 + 25 * T, [3, 9], 3);
     this.fx.embers(at, '#ffbe5a', 40 + 25 * T, 2.6);
     this.fx.glints(at.clone().setY(1), 6 + 4 * T);
     this.hop(at, 6 + 1.5 * T, 0.4 + 0.15 * T);
-    this.shake(0.45 + 0.2 * T);
+    this.shake(0.2 + 0.22 * T);
   }
 
   /** 三档以上：牌桌上空放烟花 */
@@ -1194,7 +1216,6 @@ export class Table3D {
       const p = new THREE.Vector3((Math.random() - 0.5) * 18, 9 + Math.random() * 5, (Math.random() - 0.5) * 8 + 1);
       const d = 900 + i * (T >= 4 ? 330 : 420);
       this.fx.firework(p, colors[(i + (T >= 4 ? 0 : 1)) % colors.length], 150, d);
-      snd.boom(d / 1000, 0.32);
     }
   }
 
@@ -1212,7 +1233,6 @@ export class Table3D {
       }, 1800, d + i * 40);
     }
     setTimeout(() => this.fx.glints(at.clone().setY(1.5), 10, '#dafff0'), d + 300);
-    [12, 14, 17].forEach((s, i) => snd.bell(d / 1000 + i * 0.12, s, 0.13));
   }
 
   /** 精钓：从上面垂下一根金线钓住那张牌，桌面上一圈圈水波 */
@@ -1221,7 +1241,6 @@ export class Table3D {
     this.fx.beam(at.clone().setY(30), at.clone().setY(at.y + 0.5), '#ffe7a0', 0.05, { grow: 320, hold: 1100, fade: 600, delay: d, k: 4 });
     for (let i = 0; i < 3; i++) {
       this.fx.shock(at, '#a8dcff', 4 + i * 2, 1300, d + 350 + i * 300);
-      snd.drop((d + 350 + i * 300) / 1000, 0.22 - i * 0.04);
     }
     this.fx.orb(true, '#fff2c0', {
       path: () => at.clone().setY(at.y + 0.7),
@@ -1234,8 +1253,6 @@ export class Table3D {
   private fxGangKai(at: THREE.Vector3) {
     setTimeout(() => this.fx.petals(at.clone().setY(at.y + 0.8), 130), 300);
     setTimeout(() => this.fx.petals(at.clone().setY(9), 110, 6), 800);
-    snd.gliss(0.35, 12, 14, -1, 0.07, 0.17);
-    snd.bell(0.3, 15, 0.12);
   }
 
   /** 小七对：七对光点一对一对盘旋着升上去 */
@@ -1249,7 +1266,6 @@ export class Table3D {
           alpha: k => Math.min(1, k * 5) * (1 - k * k),
         }, 1900, 420 + i * 110);
       }
-      snd.bell(0.42 + i * 0.11, 8 + i, 0.1);
     }
   }
 
@@ -1265,9 +1281,7 @@ export class Table3D {
         this.hop(at, 12 + i * 3, 0.35 + i * 0.1, 16);
         this.shake(0.5 + i * 0.15);
       }, d);
-      snd.drum(d / 1000, 0.6 + i * 0.08, 52);
     }
-    snd.cymbal(1.42, 0.3);
   }
 
   /** 十三烂：十三处五颜六色的火花满桌乱炸 */
@@ -1281,7 +1295,6 @@ export class Table3D {
         this.fx.sparks(p, c, 40, [2.5, 7], 3);
         this.fx.glints(p.clone().setY(1), 2, c);
       }, d);
-      snd.pluck(d / 1000, 5 + ((i * 3) % 11), 0.16);
     }
   }
 
@@ -1302,7 +1315,6 @@ export class Table3D {
     const shoot = lineAt + 900;
     const fall = 420;
     const target = at.clone().setY(at.y + 0.5);
-    const notes = [10, 11, 12, 13, 14, 15, 17];
     pos.forEach((p, i) => {
       const appear = t0 + i * step;
       const total = shoot + fall - appear;
@@ -1315,19 +1327,14 @@ export class Table3D {
         alpha: k => Math.min(1, (k * total) / 120),
       }, total, appear, 3.2);
       setTimeout(() => this.fx.glints(p, 3, '#fff6dc', 2.2), appear);
-      snd.bell(appear / 1000, notes[i], 0.13);
     });
     LINES.forEach(([a, b], i) => this.fx.beam(pos[a], pos[b], '#ffe9b0', 0.035, {
       grow: 160, hold: shoot - lineAt - i * 60 - 160, fade: 200, delay: lineAt + i * 60, k: 2.6,
     }));
-    snd.gliss(lineAt / 1000, 7, 10, 1, 0.06, 0.12);
-    snd.whoosh(shoot / 1000, 0.35, 0.4);
     setTimeout(() => {
       this.huBurst(at, 4);
       this.fx.pillar(at, '#fff3c8', 22, 1.4, 2400);
     }, shoot + fall);
-    snd.gong((shoot + fall) / 1000, false, 0.5);
-    snd.cymbal((shoot + fall) / 1000, 0.3);
   }
 
   /** 天胡：天上劈下几道闪电，落下一根大光柱和一阵金雨 */
@@ -1342,7 +1349,6 @@ export class Table3D {
     }
     this.fx.pillar(at, '#fff3c8', 40, 2.4, 3400, 300);
     this.fx.goldRain(at, 2600, 500);
-    snd.thunder(0.1);
   }
 
   /** 地胡：桌面整个炸开，三圈大冲击波，所有牌都跳起来 */
@@ -1356,9 +1362,7 @@ export class Table3D {
         this.hop(c, 30, 0.6, 14);
         this.shake(0.9);
       }, 400 + i * 380);
-      snd.drum(0.4 + i * 0.38, 0.8 + i * 0.05, 44);
     }
-    snd.thunder(0.35);
   }
 
   /** 结算画面上大字砸下来的时候，三档以上牌桌上空再放几朵烟花（隔着半透明的结算画面也看得到） */
@@ -1369,7 +1373,6 @@ export class Table3D {
       const p = new THREE.Vector3((Math.random() - 0.5) * 20, 10 + Math.random() * 4, (Math.random() - 0.5) * 8);
       const d = 150 + i * 380;
       this.fx.firework(p, colors[i % colors.length], 170, d);
-      snd.boom(d / 1000, 0.26);
     }
     this.wake(n * 400 + 3500);
   }
@@ -1400,14 +1403,8 @@ export class Table3D {
       if (level >= 3) {
         this.fx.firework(c.clone().setY(11), '#ffd36b', 150, 300);
         this.fx.firework(c.clone().add(new THREE.Vector3(3, 9, -2)), '#ff6a4a', 130, 650);
-        snd.boom(0.3, 0.3);
-        snd.boom(0.65, 0.28);
       }
       this.shake(0.25 + 0.2 * level);
-      snd.drum(0, 0.5 + 0.1 * level, 64);
-      snd.smallGong(0.05, 0.22 + 0.04 * level);
-      if (level >= 2) snd.cymbal(0.05, 0.2 + 0.05 * level);
-      if (level >= 3) snd.crackers(0.4, 1.8, 24);
     }
     if (bawang) {
       const d = level ? 700 : 450;
@@ -1423,9 +1420,6 @@ export class Table3D {
         const [x, y] = this.screenUv(c);
         this.post.wave(x, y, 900);
       }, d);
-      snd.roll(d / 1000 - 0.45, 6, 0.45);
-      snd.gong(d / 1000, true, 0.48);
-      snd.cymbal(d / 1000, 0.28);
     }
     this.wake(3500);
   }
