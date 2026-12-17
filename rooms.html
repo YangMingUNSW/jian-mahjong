@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>吉安麻将 · 好友房</title>
+<style>
+body{background:radial-gradient(ellipse at top,#195546,#092820);min-height:100vh;margin:auto;max-width:850px;padding:16px;color:#fff8df;font:16px/1.6 system-ui}
+h1,strong{color:#ffda88}h1{font: bold 26px serif}article{background:#041d1980;padding:12px;border-radius:12px;margin:9px 0;overflow-wrap:anywhere}
+button,input{font:inherit;padding:9px;margin:3px;border:0;border-radius:6px;background:#fff5d8;color:#11352d;max-width:90%}
+button{cursor:pointer;font-weight:bold;box-shadow:0 3px #b39c69}button:hover,.special{background:#ffda88}
+small{color:#a5d8c9}a{color:#eee}#error{color:#ffc7a8}input{width:350px}.me{outline:1px solid #ffda88}
+</style>
+<h1>吉安麻将 · 好友房</h1>
+<main></main><p id="error" role="status"></p><a href="/">返回建房页</a>
+<script>
+const main=document.querySelector('main'), error=document.querySelector('#error');
+let id=location.hash.slice(1), key=sessionStorage.getItem(id), version=-1, busy=false;
+function add(tag,value='',parent=main){
+  const e=document.createElement(tag);
+  e.textContent=value;
+  parent.append(e);
+  return e;
+}
+function button(label,op,index,parent=main){
+  const b=add('button',label,parent);
+  b.onclick=()=>send(op,index);
+  return b;
+}
+async function send(op,index){
+  if(busy)return;
+  busy=true;
+  try{
+    const r=await fetch('/room',{method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({op,index,id,key,version,mode:index})});
+    const data=await r.json();
+    if(data.error){error.textContent=data.error;return}
+    if(data.key){
+      sessionStorage.setItem(data.id,data.key);
+      location.replace('/friends#'+data.id);
+      location.reload();
+      return;
+    }
+    if(data.version!==version){render(data);version=data.version}
+    error.textContent='';
+  }catch{error.textContent='连接中断，请检查服务或刷新页面'}
+  finally{busy=false}
+}
+function render(s){
+  main.replaceChildren();
+  add('strong',s.mode+' · '+s.count+'/4 人'+(s.seat>=0?' · 你是 '+(s.seat+1)+' 号':''));
+  if(s.seat<0){
+    add('p',s.request?'申请号 '+s.request+'，等待房主同意':'申请未通过或房间已满');
+    return;
+  }
+  if(!s.phase){
+    if(s.seat===0){
+      add('p','复制链接给好友，核对申请号后同意入座。本机地址只能在本机打开。');
+      const url=add('input');
+      url.readOnly=true;url.value=location.href;url.onclick=()=>url.select();
+      for(const n of s.requests){
+        const row=add('article','申请号 '+n);
+        button('同意','accept',n,row);button('拒绝','reject',n,row);
+      }
+      if(s.count===4)button('开始对局','start');
+    }else add('p','已入座，等待房主开局');
+    return;
+  }
+  location.replace('/?room='+encodeURIComponent(id));
+}
+window.onhashchange=()=>location.reload();
+if(!id){
+  add('p','选择玩法，邀请三位好友同桌。');
+  button('上下翻精','create','fanjing');button('博精','create','bojing');
+  add('p','同一标签页刷新可续玩。关闭标签页可能丢失座位。');
+}else if(!key)button('申请入座','join');
+else{send('state');setInterval(()=>send('state'),900)}
+</script></html>

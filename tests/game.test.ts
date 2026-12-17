@@ -183,6 +183,25 @@ describe('选牌型', () => {
     return g;
   }
 
+  it('听牌时保留用精自摸的全部牌型，预估分和实际可选分一致', () => {
+    const g = selfDraw();
+    const tile = g.lastDrawn!;
+    const wait = g.tingFor(0, tile)!.waits.find(w => w.kind === K('5s'))!;
+    const scores = (h: { shape: string; pay: number[] }) => [h.shape, h.pay];
+    expect(wait.zimoChoices.map(scores)).toEqual(g.huChoices(0).map(scores));
+    expect(wait.zimoChoices).toHaveLength(2);
+    expect(wait.zimo).toBe(wait.zimoChoices[0]);
+  });
+
+  it('点炮预览保留两种牌型，过胡后全部隐藏，自摸不受影响', () => {
+    const g = setup(['1122334455667m', '', '', ''], ['5p', '6p'], 'fanjing');
+    const seven = () => g.tingFor(0)!.waits.find(w => w.kind === K('7m'))!;
+    expect(seven().dianpaoChoices.map(h => h.shape)).toEqual(['xiaoqidui', 'pinghu']);
+    g.players[0].passedHu = true;
+    expect(seven().dianpaoChoices).toEqual([]);
+    expect(seven().zimoChoices).toHaveLength(2);
+  });
+
   it('用精自摸可选小七对或平胡，默认取最高，手选按预览结算', () => {
     const g = selfDraw();
     const choices = g.huChoices(0);

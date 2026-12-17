@@ -21,4 +21,15 @@
 
 用到的开源库（都是 MIT 许可）：[three.js](https://github.com/mrdoob/three.js)（3D 渲染）、[three.quarks](https://github.com/Alchemist0823/three.quarks)（粒子特效）、[cannon-es](https://github.com/pmndrs/cannon-es)（骰子物理）。
 
-音效是用 Web Audio 现场合成的；牌的模型、骰子、中控台、各种光效的贴图是代码画的。
+牌的模型、骰子、中控台、各种光效的贴图是代码画的。
+
+## 牌桌实录
+
+`public/audio/table-v5.wav` 由下列 Freesound 录音的公开预览裁剪、滤波、淡化和合并生成。四份原作均采用 [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/)。
+
+- [tiles fall on corkboard](https://freesound.org/people/Detective_Lemons/sounds/785585/) · Detective_Lemons
+- [clack.wav](https://freesound.org/people/schizoid2k/sounds/107360/) · schizoid2k
+- [domino_shuffle.mp3](https://freesound.org/people/UnycodeAdmin/sounds/705351/) · UnycodeAdmin
+- [Dice Rolling on Table](https://freesound.org/people/Flem0527/sounds/629982/) · Flem0527
+
+胡牌独立收尾 `public/audio/hu.wav` 取自 s-light 的 [singing bowl - single strike 1](https://freesound.org/people/s-light/sounds/411484/)（[CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/)），保留软槌击钵的原音高，裁剪、滤波并缩短尾音。

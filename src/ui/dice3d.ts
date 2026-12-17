@@ -19,11 +19,12 @@ const AXES = [
   new THREE.Vector3(0, 0, 1), new THREE.Vector3(0, 0, -1),
 ];
 
-interface Track { p: Float32Array; q: Float32Array; steps: number; hits: number[] }
+interface Hit { time: number; speed: number; x: number }
+interface Track { p: Float32Array; q: Float32Array; steps: number; hits: Hit[] }
 
 export class Dice {
   readonly root = new THREE.Group();
-  onHit: (() => void) | null = null;
+  onHit: ((pan: number, strength: number) => void) | null = null;
   private geo = new RoundedBoxGeometry(SIZE, SIZE, SIZE, 4, 0.11);
   private mats: THREE.Material[];
   private outer: THREE.Group[] = [];
@@ -61,7 +62,7 @@ export class Dice {
       world.addBody(body);
     }
     const side = new THREE.Vector3(-dir.z, 0, dir.x).normalize();
-    const hits: number[] = [];
+    const hits: Hit[] = [];
     let step = 0;
     const bodies = [0, 1].map(i => {
       const body = new CANNON.Body({
@@ -81,7 +82,16 @@ export class Dice {
       body.velocity.set(v.x, -2 - rnd() * 2, v.z);
       body.angularVelocity.set((rnd() - 0.5) * 40, (rnd() - 0.5) * 30, (rnd() - 0.5) * 40);
       body.addEventListener('collide', (e: { contact: CANNON.ContactEquation }) => {
-        if (Math.abs(e.contact.getImpactVelocityAlongNormal()) > 2.5) hits.push(step / HZ);
+        const speed = Math.abs(e.contact.getImpactVelocityAlongNormal());
+        if (speed <= 2.5) return;
+        // 两颗骰子互撞或同一瞬间碰到多个面，只记最重的那下。
+        const last = hits[hits.length - 1];
+        const time = step / HZ;
+        if (!last || time - last.time > 0.045) hits.push({ time, speed, x: body.position.x });
+        else if (last.speed < speed) {
+          last.speed = speed;
+          last.x = body.position.x;
+        }
       });
       world.addBody(body);
       return body;
@@ -178,9 +188,13 @@ export class Dice {
     if (!t) return false;
     const sec = (now - this.t0) / 1000;
     const f = sec * HZ;
-    while (this.hitNext < t.hits.length && t.hits[this.hitNext] <= sec) {
-      if (this.hitNext === 0 || t.hits[this.hitNext] - t.hits[this.hitNext - 1] > 0.07) this.onHit?.();
-      this.hitNext++;
+    let hit: Hit | undefined;
+    while (this.hitNext < t.hits.length && t.hits[this.hitNext].time <= sec) {
+      const h = t.hits[this.hitNext++];
+      if (!hit || h.speed > hit.speed) hit = h;
+    }
+    if (hit && sec - hit.time < 0.15) {
+      this.onHit?.(THREE.MathUtils.clamp(hit.x / 14, -0.65, 0.65), Math.min(1, hit.speed / 16) ** 0.65);
     }
     if (f >= t.steps - 1) {
       this.apply(t.steps - 1);

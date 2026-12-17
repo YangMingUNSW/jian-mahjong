@@ -1,4 +1,5 @@
 import './style.css';
+import { playOpening, roomOpening, singleOpening } from './opening';
 import { readLocal, writeLocal } from './storage';
 import { aiClaim, aiTurn } from './ai/ai';
 import { MODE_NAME, Mode } from './engine/config';
@@ -6,16 +7,18 @@ import { beginHand, nextHand, readSave, Saved } from './session';
 import { Action, ClaimOptions, Game, GameEvent, Ting } from './engine/game';
 import { Kind, kindName, kindOf, TileId } from './engine/tiles';
 import { huMoment, huStyle } from './ui/huStyle';
-import { isMuted, setMuted, sfx, unlockAudio } from './ui/sound';
+import { DISCARD_MS, DRAW_DELAY_MS, DRAW_MS, SEAT_PAN } from './ui/motion';
+import { sfx, unlockAudio } from './ui/sound';
 import { Btn, huSub, sleep, View } from './ui/view';
 
 // 对局控制：电脑按顺序出牌，轮到你时等你点
 
-const HUMAN = 0;
+let HUMAN = 0;
 const SAVE_KEY = 'jian-mahjong-v1';
 /** 地址后面加 ?auto 是观战模式：四家都由电脑打 */
 const params = new URLSearchParams(location.search);
-const AUTO = params.has('auto');
+const roomId = import.meta.env.VITE_ROOMS && params.get('room');
+const AUTO = !roomId && params.has('auto');
 /** ?auto&hold：观战时结算弹窗不自动关（调试画面用） */
 const HOLD = params.has('hold');
 const AI_DELAY = 650;
@@ -53,22 +56,22 @@ async function show(events: GameEvent[]) {
       case 'discard':
         if (e.bo) {
           view.callout(e.seat, '博精', 'bo');
-          sfx('bo');
           view.fxBo(e.tile);
           wait = Math.max(wait, 800);
         } else {
-          wait = Math.max(wait, 340);
+          wait = Math.max(wait, DISCARD_MS);
         }
         break;
       case 'draw':
-        if (e.seat === HUMAN) sfx('draw');
+        // 电脑会先思考一会儿。轮到本人时，等新牌进手再开放点击。
+        if (e.seat === HUMAN && !AUTO) wait = Math.max(wait, DRAW_DELAY_MS + DRAW_MS);
         break;
       case 'meld': {
         const t = e.meld.type;
         if (t === 'chi' || t === 'peng') {
           // 吃碰只报个字，不放特效
           view.callout(e.seat, MELD_LABEL[t], 'plain');
-          sfx('call');
+          sfx(t, SEAT_PAN[view.posOf(e.seat)]);
           wait = Math.max(wait, 600);
         } else {
           // 杠：明杠（含补杠）金色，暗杠紫色，杠精更亮
@@ -189,6 +192,7 @@ function humanTurn(): Promise<Action> {
         return;
       }
       view.selected = t;
+      sfx('select', Math.max(-0.4, Math.min(0.4, view.table.tilePos(t).x / 24)));
       view.render(game);
       view.showTing(tingOf(t), `打 ${kindName(kindOf(t))}`);
       if (game.isWild(t) && game.config.mode === 'bojing') {
@@ -273,10 +277,8 @@ async function handLoop() {
     view.lastDiscard = hand.lastDiscard;
     if (resume) {
       taught = hand.active.moves.filter(([seat, a]) => seat === HUMAN && a.type === 'discard').length;
-      await view.resumeHand(game);
-    } else {
-      await view.intro(game, !AUTO && view.quick);
     }
+    await playOpening(view, game, singleOpening(resume, !AUTO && view.quick));
     view.render(game);
     while (game.phase !== 'end') await step();
 
@@ -291,13 +293,14 @@ async function handLoop() {
 view.onMenu = async what => {
   if (what === 'rules') {
     await view.showRules(game?.config.mode);
-  } else if (what === 'sound') {
-    setMuted(!isMuted());
-    view.callout(null, isMuted() ? '音效关' : '音效开', 'small');
   } else if (what === 'quality') {
     view.table.setQuality(!view.table.high);
     view.callout(null, view.table.high ? '画质：高' : '画质：省电', 'small');
   } else if (what === 'restart') {
+    if (roomId) {
+      if (await view.confirm('返回首页会暂停你的操作。可用原邀请链接在本标签页恢复，确定返回？')) location.assign('/');
+      return;
+    }
     if (AUTO || await view.confirm('重新开始会清除当前牌局和总分，确定吗？')) {
       if (!AUTO) writeLocal(SAVE_KEY, null);
       location.reload();
@@ -305,7 +308,68 @@ view.onMenu = async what => {
   }
 };
 
+async function roomLoop(id: string) {
+  const {requestRoom,actionIndex} = await import('./online');
+  const {restoreTable} = await import('./roomTable');
+  const level = document.querySelector<HTMLElement>('[data-m="level"]');
+  if (level) level.hidden = true;
+  const restart = document.querySelector<HTMLElement>('[data-m="restart"]');
+  if (restart) restart.textContent = '返回首页';
+  const sound = () => unlockAudio();
+  document.addEventListener('pointerdown',sound,{once:true});
+  let version = -1;
+  let previousHand = -1;
+  let finished = -1;
+  for (;;) {
+    try {
+      // 先收首帧，避免较慢的 3D 初始化错过新开局。
+      const state = await requestRoom(id);
+      await view.table.ready;
+      if (state.version === version) {
+        await sleep(450);
+        continue;
+      }
+      HUMAN = view.human = state.seat;
+      const first = previousHand !== state.table.fields.handNo;
+      game = restoreTable(state.table,HUMAN,game);
+      previousHand = game.handNo;
+      view.lastDiscard = state.table.lastDiscard;
+      view.table.prepareHand(game);
+      view.setHint('');
+      if (first && !game.result) {
+        await playOpening(view, game, roomOpening(sessionStorage, id, game));
+      }
+      await show(first ? [] : state.table.events);
+      version = state.version;
+      if (game.result) {
+        if (finished !== game.handNo) {
+          view.render(game,{reveal:true});
+          await view.settle(game,game.result);
+          await view.showResult(game,game.result);
+          finished = game.handNo;
+        }
+        if (HUMAN === 0) await requestRoom(id,'start',version);
+        else view.setHint('等待房主开始下一局');
+      } else if (state.moves.length) {
+        const claim = game.claimOptionsFor(HUMAN);
+        const action = claim ? await humanClaim(claim) : await humanTurn();
+        const index = actionIndex(state,action);
+        if (index < 0) throw Error('操作已更新');
+        await requestRoom(id,'move',version,index);
+      } else {
+        view.setHint(game.phase === 'claim' ? '等待其他玩家响应' : '等待' + view.seatLabel(game,game.turn) + '出牌');
+      }
+    } catch {
+      // 丢包时只查新状态，避免把同一手操作重复发送。
+      version = -1;
+      view.setHint('正在重新同步牌桌…');
+      await sleep(1200);
+    }
+  }
+}
+
 async function boot() {
+  if (roomId) return roomLoop(roomId);
   const previous = AUTO ? null : readSave(readLocal(SAVE_KEY));
   const autoMode: Mode = params.get('mode') === 'bojing' ? 'bojing' : 'fanjing';
   const startInfo = previous ? {

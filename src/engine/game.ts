@@ -80,6 +80,9 @@ export interface TingWait {
   zimo: HuInfo | null;
   /** 别人打出这张、点炮胡的结果（按闲家放炮算）；不能点炮胡时为 null */
   dianpao: HuInfo | null;
+  /** 同一张牌的所有合法胡法，按得分降序。上面的快捷字段供概览和电脑使用。 */
+  zimoChoices: HuInfo[];
+  dianpaoChoices: HuInfo[];
 }
 
 /** 听牌：等哪些牌、各能胡成什么 */
@@ -632,11 +635,16 @@ export class Game {
       const id = [0, 1, 2, 3].map(i => k * 4 + i).find(t => !hand.includes(t));
       if (id === undefined) continue;
       const full = [...hand, id];
-      const zimo = this.scoreChoices(s, full, null, id, false, bo)[0];
-      if (!zimo) continue;
-      // 博精玩法里别人博出来的精不能胡
-      const dianpao = dianOk && !(bojing && this.isWildKind(k)) ? this.scoreChoices(s, full, shooter, id, false, bo)[0] ?? null : null;
-      waits.push({ kind: k, left: left[k], zimo: zimoOk ? zimo : null, dianpao });
+      const draws = this.scoreChoices(s, full, null, id, false, bo);
+      if (!draws.length) continue;
+      const zimoChoices = zimoOk ? draws : [];
+      // 博精玩法里别人博出来的精不能胡。过胡等限制也必须作用到全部备选牌型。
+      const dianpaoChoices = dianOk && !(bojing && this.isWildKind(k))
+        ? this.scoreChoices(s, full, shooter, id, false, bo) : [];
+      waits.push({
+        kind: k, left: left[k], zimoChoices, dianpaoChoices,
+        zimo: zimoChoices[0] ?? null, dianpao: dianpaoChoices[0] ?? null,
+      });
     }
     return waits.length ? { waits, jingDiao } : null;
   }

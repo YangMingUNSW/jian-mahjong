@@ -147,7 +147,6 @@ export class Ceremony {
       end = Math.max(end, d + dur);
       c.style.opacity = '0';
       c.animate(frames, { duration: dur, delay: d, easing: 'cubic-bezier(.45,.05,.55,.95)', fill: 'forwards' }).onfinish = () => c.remove();
-      if (i % 2 === 0 || i === n - 1) snd.coin((d + dur) / 1000, 0.1);
     }
     return end;
   }
@@ -231,21 +230,19 @@ export class Ceremony {
       if (i) return;
       title.querySelector('.swipe')!.animate([{ clipPath: 'inset(0 100% 0 0)' }, { clipPath: 'inset(0 0 0 0)' }],
         { duration: 260, easing: 'cubic-bezier(.2,.8,.2,1)', fill: 'backwards' });
+      // 到 slam 时字已经砸下，与闪光同时，后面只剩回弹。
       title.querySelector('.word')!.animate([
-        { transform: 'scale(2.3)', filter: 'blur(14px)', opacity: 0 },
-        { transform: 'scale(0.92)', filter: 'blur(0)', opacity: 1, offset: 0.72 },
+        { transform: 'scale(1.85) rotate(-4deg)', filter: 'blur(9px)', opacity: 0, easing: 'ease-in' },
+        { transform: 'scale(.93)', filter: 'blur(0)', opacity: 1, offset: 0.5, easing: 'ease-out' },
+        { transform: 'scale(1.035)', filter: 'blur(0)', opacity: 1, offset: 0.72 },
         { transform: 'scale(1)', filter: 'blur(0)', opacity: 1 },
-      ], { duration: 260, delay: 180, easing: 'cubic-bezier(.5,0,.75,0)', fill: 'backwards' });
-      snd.whoosh(0.02, 0.25, 0.2);
+      ], { duration: 360, fill: 'backwards' });
     });
     at(slam, i => {
       if (i) return;
-      snd.stamp(0, 0.5 + 0.08 * T);
-      if (T >= 2) snd.cymbal(0, 0.12 + 0.05 * T, 1.2);
-      if (T >= 3) snd.gong(0, T >= 4, 0.34);
       const fl = div('ws-flash');
       root.appendChild(fl);
-      fl.animate([{ opacity: 0.25 + 0.15 * T }, { opacity: 0 }], { duration: 500 + 100 * T, easing: 'ease-out' }).onfinish = () => fl.remove();
+      fl.animate([{ opacity: 0.12 + 0.1 * T }, { opacity: 0 }], { duration: 370 + 75 * T, easing: 'ease-out' }).onfinish = () => fl.remove();
       if (T >= 3) this.shakeEl(body, 6 + 4 * (T - 3));
       // 四档：字上一道光反复扫过
       title.querySelector('b')!.animate([{ backgroundPosition: '100% 0' }, { backgroundPosition: '0% 0' }],
@@ -259,21 +256,18 @@ export class Ceremony {
         e.style.opacity = '';
         if (i) return;
         e.animate([
-          { transform: 'scale(2.4) rotate(-18deg)', opacity: 0 },
+          { transform: 'scale(2.4) rotate(-18deg)', opacity: 0, easing: 'ease-in' },
           { transform: 'scale(0.94) rotate(-6deg)', opacity: 1, offset: 0.7 },
           { transform: 'scale(1) rotate(-6deg)', opacity: 1 },
-        ], { duration: 260, easing: 'cubic-bezier(.5,0,.75,0)' });
-        snd.stamp(0.18, 0.45);
-        snd.bell(0.2, 12, 0.08);
+        ], { duration: 260 });
       });
       t += 340;
     });
-    // 算分一条条出来，木鱼一声比一声高
+    // 算分一条条出来
     at(t, i => show(chips, i, [{ opacity: 0 }, { opacity: 1 }], 200));
     (Array.from(chips.children) as HTMLElement[]).forEach((e, k) => {
       at(t + 60 + k * 210, i => {
         show(e, i, [{ opacity: 0, transform: 'translateY(10px) scale(.8)' }, { opacity: 1, transform: 'none' }], 240);
-        if (!i) snd.wood(0, 900 + k * 120, 0.24);
       });
     });
     t += 60 + lines.length * 210 + 150;
@@ -289,13 +283,13 @@ export class Ceremony {
       }
       total.animate([{ opacity: 0, transform: 'scale(.8)' }, { opacity: 1, transform: 'none' }], { duration: 250 });
       const t0 = performance.now();
-      let lastTick = 0;
+      let lastValue = 0;
       const tick = (now: number) => {
-        const k = Math.min(1, (now - t0) / rollMs);
-        num.textContent = `+${Math.round(st.sum * (1 - (1 - k) ** 3))}`;
-        if (now - lastTick > 85 && k < 1) {
-          lastTick = now;
-          snd.coin(0, 0.06);
+        const k = Math.min(1, Math.max(0, (now - t0) / rollMs));
+        const value = Math.round(st.sum * (1 - (1 - k) ** 3));
+        if (value !== lastValue) {
+          num.textContent = `+${value}`;
+          lastValue = value;
         }
         if (k < 1) rolling = requestAnimationFrame(tick);
       };
@@ -305,11 +299,9 @@ export class Ceremony {
     at(t, i => {
       cancelAnimationFrame(rolling);
       num.textContent = `+${st.sum}`;
+      snd.score();
       if (i) return;
       num.animate([{ transform: 'scale(1.35)' }, { transform: 'scale(1)' }], { duration: 380, easing: 'cubic-bezier(.2,.8,.3,1.3)' });
-      if (T >= 3) snd.gong(0, false, 0.3);
-      else snd.smallGong(0, 0.24);
-      snd.cymbal(0, 0.1 + 0.04 * T, 1);
     });
     if (cap) {
       t += 320;
@@ -320,7 +312,6 @@ export class Ceremony {
           { transform: 'scale(2.6) rotate(-20deg)', opacity: 0 },
           { transform: 'scale(1) rotate(-8deg)', opacity: 1 },
         ], { duration: 240, easing: 'cubic-bezier(.5,0,.75,0)' });
-        snd.stamp(0.17, 0.6);
       });
     }
     at(t + 250, i => show(pays, i, [{ opacity: 0 }, { opacity: 1 }], 300));
@@ -338,6 +329,10 @@ export class Ceremony {
         if (finished) return;
         finished = true;
         timers.forEach(clearTimeout);
+        // 跳过时让正在飞入的牌、印章和大字也直接就位。
+        for (const a of body.getAnimations({ subtree: true })) {
+          if (a.effect?.getComputedTiming().endTime !== Infinity) a.finish();
+        }
         for (const s of [...steps]) s.run(true);
         steps.length = 0;
       };
@@ -372,13 +367,13 @@ export class Ceremony {
   }
 
   private shakeEl(e: HTMLElement, a: number) {
-    const f: Keyframe[] = [];
-    for (let i = 0; i <= 8; i++) {
-      const k = 1 - i / 8;
-      f.push({ transform: `translate(${(Math.random() - 0.5) * a * k}px, ${(Math.random() - 0.5) * a * k}px)` });
-    }
-    f.push({ transform: 'none' });
-    e.animate(f, { duration: 420 });
+    e.animate([
+      { transform: 'none' },
+      { transform: `translateY(${a * 0.72}px)`, offset: 0.14 },
+      { transform: `translateY(${-a * 0.32}px)`, offset: 0.36 },
+      { transform: `translateY(${a * 0.12}px)`, offset: 0.6 },
+      { transform: 'none' },
+    ], { duration: 320, easing: 'ease-out' });
   }
 
   // ---------------- 精分 ----------------
@@ -399,7 +394,6 @@ export class Ceremony {
       return;
     }
     spotOn(true);
-    snd.whoosh(0, 0.22, 0.5);
     await sleep(780);
     const seats = [0, 1, 2, 3].filter(i => spot[i].length > 0).sort((a, b) => h.posOf(a) - h.posOf(b));
     const labels = new Map<Seat, HTMLDivElement>();
@@ -428,7 +422,6 @@ export class Ceremony {
       h.stage.appendChild(e);
       e.animate([{ opacity: 0, transform: 'translate(-50%, -80%) scale(.7)' }, { opacity: 1, transform: 'translate(-50%, -100%)' }],
         { duration: 260, easing: 'cubic-bezier(.2,.8,.3,1.2)' });
-      snd.wood(0, 1000 + pos * 90, 0.22);
       labels.set(seat, e);
       await sleep(220);
     }
