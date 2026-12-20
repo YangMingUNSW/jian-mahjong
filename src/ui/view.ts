@@ -176,6 +176,9 @@ function waitDetails(w: TingWait): string {
 }
 
 const levels = { classic: '经典', smart: '进阶', neural: '智能 AI' };
+const speeds = { slow: '慢速', normal: '正常', fast: '快速' };
+const delays = { slow: 3000, normal: 1500, fast: 500 };
+type Speed = keyof typeof speeds;
 const hints = { off: '关闭', manual: '手动', auto: '自动' };
 type Difficulty = Level | 'neural';
 type HintMode = keyof typeof hints;
@@ -210,6 +213,12 @@ export class View {
   private playing = false;
   level: Difficulty = 'classic';
   private hintMode: HintMode = 'manual';
+  private speed: Speed = 'normal';
+  private controlled = false;
+  get takeover() { return this.controlled; }
+  get watchDelay() { return delays[this.speed]; }
+  onControlChange?: () => void;
+  private cancelControl = document.createElement('button');
   private adviceButton = document.createElement('button');
   private adviceMark = div('advice-mark', 'AI');
   private recommendation?: TileId;
@@ -228,7 +237,9 @@ export class View {
   lastDiscard: TileId | null = null;
   onMenu: ((what: 'rules' | 'quality' | 'restart') => void) | null = null;
 
-  constructor(root: HTMLElement) {
+  constructor(root: HTMLElement, private readonly singlePlayer = true) {
+    const savedSpeed = readLocal('jian-mahjong-speed');
+    if (savedSpeed === 'slow' || savedSpeed === 'fast') this.speed = savedSpeed;
     const savedLevel = readLocal('jian-mahjong-level');
     const savedHint = readLocal('jian-mahjong-hints');
     if (savedLevel === 'neural' || savedLevel === 'smart') this.level = savedLevel;
@@ -252,7 +263,7 @@ export class View {
     const menu = div('menu', '<button class="mt" aria-label="菜单">☰</button><div class="ml">'
       + '<button data-m="rules">规则</button>'
       + '<div class="volume"><button data-m="sound"></button><input type="range" min="0" max="100" aria-label="音量"></div>'
-      + '<button data-m="effects"></button><button data-m="quality">画质</button><button data-m="level"></button><button data-m="advice"></button><button data-m="restart">重开</button></div>');
+      + '<button data-m="effects"></button><button data-m="quality">画质</button><button data-m="level"></button><button data-m="control"></button><button data-m="advice"></button><button data-m="speed"></button><button data-m="restart">重开</button></div>');
     const sound = menu.querySelector<HTMLButtonElement>('[data-m="sound"]')!;
     const slider = menu.querySelector<HTMLInputElement>('.volume input')!;
     const effects = menu.querySelector<HTMLButtonElement>('[data-m="effects"]')!;
@@ -269,6 +280,9 @@ export class View {
       syncVolume();
     };
     slider.onchange = () => sfx('tile');
+    this.cancelControl.className = 'cancel-control';
+    this.cancelControl.innerHTML = '<b>AI 接管中</b><span>取消接管</span>';
+    this.cancelControl.onclick = () => this.setTakeover(false);
     this.adviceButton.className = 'advice';
     this.adviceButton.hidden = this.adviceMark.hidden = true;
     this.adviceButton.setAttribute('aria-live', 'polite');
@@ -309,6 +323,15 @@ export class View {
         this.callout(null, '电脑 · ' + levels[this.level], 'small');
         return;
       }
+      if (m === 'control') {
+        this.setTakeover(!this.takeover);
+        return;
+      }
+      if (m === 'speed') {
+        this.setSpeed(this.speed === 'normal' ? 'fast' : this.speed === 'fast' ? 'slow' : 'normal');
+        this.callout(null, '观摩 · ' + speeds[this.speed], 'small');
+        return;
+      }
       if (m === 'advice') {
         this.setHintMode(this.hintMode === 'manual' ? 'auto' : this.hintMode === 'auto' ? 'off' : 'manual');
         return;
@@ -329,7 +352,7 @@ export class View {
       this.chipOpen = !this.chipOpen;
       this.showTing(this.chipOpen ? this.standing : null, '听牌');
     };
-    this.stage.append(this.adviceButton, this.adviceMark, this.tingMarks, this.jingBox, this.actions, this.hint, this.tingPanel, this.tingChip, this.banner, menu, this.fx);
+    this.stage.append(this.cancelControl, this.adviceButton, this.adviceMark, this.tingMarks, this.jingBox, this.actions, this.hint, this.tingPanel, this.tingChip, this.banner, menu, this.fx);
     this.syncSettings();
     root.appendChild(this.stage);
     // 竖着拿手机时提示横过来（只在手机上，见样式表）
@@ -384,9 +407,44 @@ export class View {
   private syncSettings() {
     const level = this.stage.querySelector<HTMLButtonElement>('[data-m="level"]')!;
     level.textContent = '电脑 · ' + (this.useTrial ? '训练版' : levels[this.level]);
-    this.stage.querySelector('[data-m="advice"]')!.textContent = 'AI 提示 · ' + hints[this.hintMode];
+    this.cancelControl.hidden = !this.takeover;
+    const menuSetting = (name: string, label: string, visible: boolean) => {
+      const b = this.stage.querySelector<HTMLButtonElement>(`[data-m="${name}"]`)!;
+      b.textContent = label;
+      b.hidden = !this.singlePlayer || !visible;
+    };
+    menuSetting('control', this.takeover ? '取消接管' : 'AI 接管', true);
+    menuSetting('speed', '观摩 · ' + speeds[this.speed], this.takeover);
+    menuSetting('advice', 'AI 提示 · ' + hints[this.hintMode], !this.takeover);
+    this.stage.classList.toggle('controlled', this.takeover);
+    for (const b of this.stage.querySelectorAll<HTMLButtonElement>('[data-player], [data-speed]')) {
+      const pressed = b.dataset.speed === this.speed || b.dataset.player === (this.takeover ? 'ai' : 'self');
+      b.setAttribute('aria-pressed', String(pressed));
+    }
     for (const b of this.stage.querySelectorAll<HTMLButtonElement>('[data-level], [data-advice]')) {
       b.setAttribute('aria-pressed', String(b.dataset.level === this.level || b.dataset.advice === this.hintMode));
+    }
+  }
+
+  setTakeover(enabled: boolean) {
+    if (!this.singlePlayer || enabled === this.controlled) return;
+    this.controlled = enabled;
+    this.syncSettings();
+    this.onControlChange?.();
+  }
+
+  private setSpeed(value: Speed) {
+    this.speed = value;
+    writeLocal('jian-mahjong-speed', value);
+    this.syncSettings();
+  }
+
+  previewAction(advice: Advice) {
+    this.setHint(['AI · ' + advice.title, advice.detail].filter(Boolean).join('　'));
+    if (advice.tile !== undefined) {
+      this.recommendation = advice.tile;
+      this.adviceMark.hidden = false;
+      this.rerender();
     }
   }
 
@@ -974,10 +1032,14 @@ export class View {
       <div class="welcome">
         <div class="crest" aria-hidden="true">${[32, 31, 33].map(k => tileHtml(k)).join('')}</div>
         <h1>吉安麻将</h1>
-        <div class="tag">${this.trialMode ? `训练版试玩 · ${this.trialMode === "both" ? "两种玩法" : MODE_NAME[this.trialMode]}` : "一人对战三家电脑"}</div>
+        <div class="ai-settings player-settings">
+          <div role="group" aria-label="玩家"><span>玩家</span><button data-player="self">自己打</button><button data-player="ai">AI 接管</button></div>
+          ${this.trialMode ? '<small>训练版试玩</small>' : ''}
+        </div>
         <div class="ai-settings">
           <div role="group" aria-label="电脑对手"><span>电脑</span>${Object.entries(levels).map(([v,t]) => `<button data-level="${v}">${t}</button>`).join('')}</div>
-          <div role="group" aria-label="AI 提示"><span>AI 提示</span>${Object.entries(hints).map(([v,t]) => `<button data-advice="${v}">${t}</button>`).join('')}</div>
+          <div role="group" class="hint-settings" aria-label="AI 提示"><span>AI 提示</span>${Object.entries(hints).map(([v,t]) => `<button data-advice="${v}">${t}</button>`).join('')}</div>
+          <div role="group" class="speed-settings" aria-label="观摩速度"><span>观摩</span>${Object.entries(speeds).map(([v,t]) => `<button data-speed="${v}">${t}</button>`).join('')}</div>
         </div>
         ${saved ? `<button class="resume" data-mode="continue">
           <strong>${saved.active ? '恢复牌局（不重播开局）' : '接着打'}</strong><span>${saved.mode} · 第 ${saved.handNo + 1} 局</span>
@@ -993,6 +1055,12 @@ export class View {
       </div>`);
     this.stage.append(m);
     this.syncSettings();
+    for (const b of m.querySelectorAll<HTMLButtonElement>('[data-player]')) {
+      b.onclick = () => this.setTakeover(b.dataset.player === 'ai');
+    }
+    for (const b of m.querySelectorAll<HTMLButtonElement>('[data-speed]')) {
+      b.onclick = () => this.setSpeed(b.dataset.speed as Speed);
+    }
     for (const b of m.querySelectorAll<HTMLButtonElement>('[data-level]')) {
       b.onclick = () => this.setLevel(b.dataset.level as Difficulty);
     }

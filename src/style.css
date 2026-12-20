@@ -420,7 +420,9 @@ html, body {
 }
 .welcome [data-opening="full"] span, .welcome:not(:has(.resume)) [data-mode="fanjing"] span { color: #614123; }
 .welcome .resume { display: flex; width: 100%; align-items: center; gap: 14px; margin-bottom: 18px; padding: 12px 20px; }
-.resume strong { font-size: 23px; }
+.resume strong { font-size: 20px; white-space: nowrap; }
+.resume span { font-size: 15px; }
+.resume span:first-of-type { white-space: nowrap; }
 .resume span:last-child { margin-left: auto; font-variant-numeric: tabular-nums; }
 .welcome button:hover { filter: brightness(1.09); }
 .welcome button:active { transform: translateY(2px); }
@@ -922,3 +924,50 @@ html, body {
   border: 6px solid transparent;
   border-top-color: #ffc450;
 }
+
+/* 接管只涉及本家，电脑仍可单独选择。 */
+.ai-settings.player-settings { margin: 14px auto 18px; justify-content: center; align-items: center; }
+.player-settings [role=group] { flex: 0 0 346px; }
+.player-settings::before, .player-settings::after {
+  content: "";
+  width: 95px;
+  height: 1px;
+  background: linear-gradient(90deg, transparent, #dab880);
+}
+.player-settings::after { transform: rotate(180deg); }
+.stage:not(.controlled) .speed-settings, .stage.controlled .hint-settings { display: none; }
+.compact .ai-settings.player-settings { margin: 6px 0 10px; }
+.compact .welcome:has(.resume) .ai-settings { margin-bottom: 8px; }
+.compact .welcome:has(.resume) h1 { font-size: 44px; }
+.compact .welcome:has(.resume):has(a) { padding-block: 34px 8px; }
+.compact .welcome:has(.resume):has(a) .resume { margin-bottom: 8px; }
+.compact .welcome:has(.resume) .ai-settings button { padding-block: 7px; }
+.compact .welcome:has(.ai-settings) [role=status] { position: absolute; top: 0; right: 24px; font-size: 15px; }
+.cancel-control {
+  position: absolute;
+  top: 75px;
+  left: 14px;
+  pointer-events: auto;
+  cursor: pointer;
+  font: inherit;
+  font-size: 16px;
+  color: #ffdf96;
+  padding: 10px 12px;
+  background: linear-gradient(150deg, #15453bf5, #0a241ff5);
+  border: 1px solid #ddb779;
+  border-radius: 11px;
+  box-shadow: 0 3px 12px #0005;
+}
+.cancel-control span { padding-left: 10px; margin-left: 10px; color: #e8f2ed; border-left: 1px solid #ddb77988; }
+.cancel-control b::before {
+  content: "";
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  margin: 0 7px 2px 0;
+  background: #ffd77f;
+  box-shadow: 0 0 7px #ffcc58;
+}
+.compact .cancel-control { top: 70px; min-height: 46px; font-size: 18px; }
+.stage:has(.lobby) .cancel-control { display: none; }

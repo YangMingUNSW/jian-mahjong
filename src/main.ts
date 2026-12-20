@@ -1,4 +1,5 @@
 import './style.css';
+import { playerDecision } from './playerControl';
 import { playOpening, roomOpening, singleOpening } from './opening';
 import { readLocal, writeLocal } from './storage';
 import { aiDecide } from './ai/ai';
@@ -26,7 +27,7 @@ const AI_DELAY = 650;
 const TEACH = 2;
 let taught = 0;
 
-const view = new View(document.getElementById('app')!);
+const view = new View(document.getElementById('app')!, !roomId && !AUTO);
 view.human = HUMAN;
 let game: Game;
 // 仅本机试训入口加载，正常发布和好友房沿用原来的对手。
@@ -166,111 +167,117 @@ async function computerAction(s: number): Promise<Action> {
   }
 }
 
-function humanTurn(): Promise<Action> {
-  return new Promise(resolve => {
-    const o = game.turnOptions();
-    const p = game.players[HUMAN];
-    // 打掉哪张能听牌、听什么：同一种牌结果一样，按牌种记下来
-    const tings = new Map<Kind, Ting | null>();
-    const tingOf = (t: TileId) => {
-      const k = kindOf(t);
-      if (!tings.has(k)) tings.set(k, game.tingFor(HUMAN, t));
-      return tings.get(k)!;
-    };
-    const done = (a: Action) => {
-      view.setAdvisor();
-      view.onTileClick = null;
-      view.selected = null;
-      view.setActions([]);
-      view.setHint('');
-      view.setTingMarks([]);
-      view.showTing(null);
-      resolve(a);
-    };
-    const btns: Btn[] = [];
-    for (const k of o.angang) {
-      btns.push({ label: game.isWildKind(k) ? '杠精' : '暗杠', cls: 'gang', tiles: [k], onClick: () => done({ type: 'angang', kind: k }) });
-    }
-    for (const k of o.bugang) btns.push({ label: game.isWildKind(k) ? '杠精' : '补杠', cls: 'gang', tiles: [k], onClick: () => done({ type: 'bugang', kind: k }) });
-    if (o.canZimo) {
-      // 能自摸也可以不胡：打一张出去接着等更大的
-      const pass: Btn = {
-        label: '不胡',
-        cls: 'pass',
-        onClick: () => {
-          view.setActions(btns);
-          offerAdvice(true);
-          view.setHint('不胡：选一张牌打出去，接着等');
-        },
-      };
-      view.setActions([...huButtons(done), ...btns, pass]);
-    } else {
-      view.setActions(btns);
-    }
-    view.setTing(null);
-    view.setTingMarks(p.hand.filter(t => tingOf(t)));
-    const bo = p.boZheng + p.boFu;
-    const teach = taught < TEACH;
-    view.setHint(!teach ? '' : o.canZimo ? '可以自摸了！' : bo || game.config.mode === 'fanjing' || game.config.noBoJing === 'any'
-      ? '点一张牌选中，再点一次打出'
-      : '点一张牌选中，再点一次打出 · 还没博精，只能自摸');
-    offerAdvice();
-    view.onTileClick = t => {
-      if (view.selected === t) {
-        taught++;
-        done({ type: 'discard', tile: t });
-        return;
-      }
-      view.selected = t;
-      sfx('select', Math.max(-0.4, Math.min(0.4, view.table.tilePos(t).x / 24)));
-      view.render(game);
-      view.showTing(tingOf(t), `打 ${kindName(kindOf(t))}`);
-      if (game.isWild(t) && game.config.mode === 'bojing') {
-        const z = kindOf(t) === game.jing[0];
-        view.setHint(`再点一次打出 = 博精（${z ? '正精：胡牌分 ×4' : '副精：胡牌分 ×2'}）`);
-      } else if (game.isWild(t)) {
-        view.setHint(`再点一次打出 ${kindName(kindOf(t))}（精，打出去没有加成；被吃碰杠走就算对方的精分）`);
-      } else {
-        view.setHint(teach ? `再点一次打出 ${kindName(kindOf(t))}` : '');
-      }
-    };
+function playerAction(claim?: ClaimOptions): Promise<Action> {
+  let declined = false;
+  return playerDecision(view, done => {
+    if (claim) humanClaim(claim, done);
+    else humanTurn(done, declined, () => { declined = true; });
+  }, async () => {
+    const current = game;
+    const { plan } = await import('./ai/advisor');
+    if (current !== game || !current.pendingSeats().includes(HUMAN)) throw Error('该决定已结束');
+    return plan(current, HUMAN, declined);
+  }, () => {
+    view.setAdvisor();
+    view.onTileClick = null;
+    view.selected = null;
+    view.setActions([]);
+    view.setHint('');
+    view.setTingMarks([]);
+    view.showTing(null);
+    if (view.onControlChange) view.render(game);
+  }, () => {
+    view.setTakeover(false);
+    view.callout(null, 'AI 暂不可用，请自己打', 'small');
   });
 }
 
-function humanClaim(o: ClaimOptions): Promise<Action> {
-  return new Promise(resolve => {
-    const done = (a: Action) => {
-      view.setAdvisor();
-      view.setActions([]);
-      view.setHint('');
-      resolve(a);
+function humanTurn(done: (a: Action) => void, declined: boolean, decline: () => void) {
+  const o = game.turnOptions();
+  const p = game.players[HUMAN];
+  // 打掉哪张能听牌、听什么：同一种牌结果一样，按牌种记下来
+  const tings = new Map<Kind, Ting | null>();
+  const tingOf = (t: TileId) => {
+    const k = kindOf(t);
+    if (!tings.has(k)) tings.set(k, game.tingFor(HUMAN, t));
+    return tings.get(k)!;
+  };
+  const btns: Btn[] = [];
+  for (const k of o.angang) {
+    btns.push({ label: game.isWildKind(k) ? '杠精' : '暗杠', cls: 'gang', tiles: [k], onClick: () => done({ type: 'angang', kind: k }) });
+  }
+  for (const k of o.bugang) btns.push({ label: game.isWildKind(k) ? '杠精' : '补杠', cls: 'gang', tiles: [k], onClick: () => done({ type: 'bugang', kind: k }) });
+  if (o.canZimo && !declined) {
+    // 能自摸也可以不胡：打一张出去接着等更大的
+    const pass: Btn = {
+      label: '不胡',
+      cls: 'pass',
+      onClick: () => {
+        decline();
+        view.setActions(btns);
+        offerAdvice(true);
+        view.setHint('不胡：选一张牌打出去，接着等');
+      },
     };
-    const k = kindOf(o.tile);
-    const btns: Btn[] = [];
-    if (o.canHu) btns.push(...huButtons(done, o));
-    if (o.canGang) btns.push({ label: game.isWildKind(k) ? '杠精' : '杠', cls: 'gang', tiles: [k], onClick: () => done({ type: 'minggang' }) });
-    if (o.canPeng) btns.push({ label: '碰', cls: 'peng', tiles: [k], onClick: () => done({ type: 'peng' }) });
-    for (const c of o.chi) {
-      btns.push({ label: '吃', cls: 'chi', tiles: [...c, k].sort((a, b) => a - b), onClick: () => done({ type: 'chi', kinds: c }) });
-    }
-    btns.push({ label: '过', cls: 'pass', onClick: () => done({ type: 'pass' }) });
+    view.setActions([...huButtons(done), ...btns, pass]);
+  } else {
     view.setActions(btns);
-    offerAdvice();
-    const who = view.seatLabel(game, o.from);
-    // 谁打了什么桌上看得见，熟了以后只提要紧的：抢杠；过了胡就是过胡，自己摸牌之前不能再胡别人打的牌
-    const what = o.rob ? `${who}补杠 ${kindName(k)}，可以抢杠胡` : taught < TEACH ? `${who}打出 ${kindName(k)}` : '';
-    const pass = o.canHu ? '过了就是过胡，摸牌前不能再胡别人打的' : '';
-    view.setHint([what, pass].filter(Boolean).join(' · '));
-  });
+  }
+  view.setTing(null);
+  view.setTingMarks(p.hand.filter(t => tingOf(t)));
+  const bo = p.boZheng + p.boFu;
+  const teach = taught < TEACH;
+  view.setHint(declined ? '不胡：选一张牌打出去，接着等' : !teach ? '' : o.canZimo ? '可以自摸了！' : bo || game.config.mode === 'fanjing' || game.config.noBoJing === 'any'
+    ? '点一张牌选中，再点一次打出'
+    : '点一张牌选中，再点一次打出 · 还没博精，只能自摸');
+  offerAdvice(declined);
+  view.onTileClick = t => {
+    if (view.selected === t) {
+      taught++;
+      done({ type: 'discard', tile: t });
+      return;
+    }
+    view.selected = t;
+    sfx('select', Math.max(-0.4, Math.min(0.4, view.table.tilePos(t).x / 24)));
+    view.render(game);
+    view.showTing(tingOf(t), `打 ${kindName(kindOf(t))}`);
+    if (game.isWild(t) && game.config.mode === 'bojing') {
+      const z = kindOf(t) === game.jing[0];
+      view.setHint(`再点一次打出 = 博精（${z ? '正精：胡牌分 ×4' : '副精：胡牌分 ×2'}）`);
+    } else if (game.isWild(t)) {
+      view.setHint(`再点一次打出 ${kindName(kindOf(t))}（精，打出去没有加成；被吃碰杠走就算对方的精分）`);
+    } else {
+      view.setHint(teach ? `再点一次打出 ${kindName(kindOf(t))}` : '');
+    }
+  };
+}
+
+function humanClaim(o: ClaimOptions, done: (a: Action) => void) {
+  const k = kindOf(o.tile);
+  const btns: Btn[] = [];
+  if (o.canHu) btns.push(...huButtons(done, o));
+  if (o.canGang) btns.push({ label: game.isWildKind(k) ? '杠精' : '杠', cls: 'gang', tiles: [k], onClick: () => done({ type: 'minggang' }) });
+  if (o.canPeng) btns.push({ label: '碰', cls: 'peng', tiles: [k], onClick: () => done({ type: 'peng' }) });
+  for (const c of o.chi) {
+    btns.push({ label: '吃', cls: 'chi', tiles: [...c, k].sort((a, b) => a - b), onClick: () => done({ type: 'chi', kinds: c }) });
+  }
+  btns.push({ label: '过', cls: 'pass', onClick: () => done({ type: 'pass' }) });
+  view.setActions(btns);
+  offerAdvice();
+  const who = view.seatLabel(game, o.from);
+  // 谁打了什么桌上看得见，熟了以后只提要紧的：抢杠；过了胡就是过胡，自己摸牌之前不能再胡别人打的牌
+  const what = o.rob ? `${who}补杠 ${kindName(k)}，可以抢杠胡` : taught < TEACH ? `${who}打出 ${kindName(k)}` : '';
+  const pass = o.canHu ? '过了就是过胡，摸牌前不能再胡别人打的' : '';
+  view.setHint([what, pass].filter(Boolean).join(' · '));
 }
 
 async function step() {
   if (game.phase === 'turn') {
     const s = game.turn;
     if (s === HUMAN && !AUTO) {
-      await play(s, await humanTurn());
+      await play(s, await playerAction());
     } else {
-      await sleep(AI_DELAY);
+      await sleep(view.takeover ? view.watchDelay : AI_DELAY);
       await play(s, await computerAction(s));
     }
     return;
@@ -282,7 +289,7 @@ async function step() {
       if (game.phase !== 'claim') return;
     }
     const o = game.claimOptionsFor(HUMAN);
-    if (o) await play(HUMAN, await humanClaim(o));
+    if (o) await play(HUMAN, await playerAction(o));
   }
 }
 
@@ -387,8 +394,7 @@ async function roomLoop(id: string) {
         if (HUMAN === 0) await requestRoom(id,'start',version);
         else view.setHint('等待房主开始下一局');
       } else if (state.moves.length) {
-        const claim = game.claimOptionsFor(HUMAN);
-        const action = claim ? await humanClaim(claim) : await humanTurn();
+        const action = await playerAction(game.claimOptionsFor(HUMAN) ?? undefined);
         const index = actionIndex(state,action);
         if (index < 0) throw Error('操作已更新');
         await requestRoom(id,'move',version,index);
