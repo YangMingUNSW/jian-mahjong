@@ -15,11 +15,19 @@ export interface Advice {
 }
 
 // 只展示能从牌面或规则直接核对的信息。玩家已经点过“不胡”时，只建议弃牌。
-export function advise(g: Game, seat: number, declined = false): Advice {
+export function plan(g: Game, seat: number, declined = false) {
   const p = g.players[seat];
   const a: Action = declined
     ? { type: 'discard', tile: bestDiscard(g, p, p.hand, 4 - p.melds.length, seat, 'smart').tile }
     : choose(g, seat);
+  return { action: a, advice: describe(g, seat, a, declined) };
+}
+
+export function advise(g: Game, seat: number, declined = false): Advice {
+  return plan(g, seat, declined).advice;
+}
+
+function describe(g: Game, seat: number, a: Action, declined: boolean): Advice {
   const claim = g.claimOptionsFor(seat);
   switch (a.type) {
     case 'discard': {
