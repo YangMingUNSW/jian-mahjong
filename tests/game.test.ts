@@ -368,3 +368,27 @@ describe('听牌提示', () => {
   });
 });
 
+
+
+it.each(['peng','minggang'] as const)('同张精有人胡时取消 %s 和吃，立即结算且不再摸打', call => {
+  const g = setup([
+    '5s234m678m34p69p45z1s',
+    '34s147m258p12367z',
+    '555s147m147p1234z',
+    '34s123m456m789m11p',
+  ], ['5s','6s'], 'fanjing');
+  const tile = g.players[0].hand[0];
+  const wall = g.wall.slice();
+  g.act(0,{type:'discard',tile});
+  g.act(1,{type:'chi',kinds:[K('3s'),K('4s')]});
+  g.act(2,{type:call});
+  g.act(3,{type:'hu'});
+  expect(g.phase).toBe('end');
+  expect(g.pendingSeats()).toEqual([]);
+  expect(g.wall).toEqual(wall);
+  expect(g.players.every(p=>p.melds.length===0)).toBe(true);
+  expect(g.result?.hu).toMatchObject({winner:3,tile});
+  expect(g.result?.lower.raw).toEqual([0,0,6,2]);
+  expect(g.result?.gang).toEqual([0,0,0,0]);
+  expect(g.players[0].river).not.toContain(tile);
+});

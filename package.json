@@ -8,6 +8,8 @@
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview --host",
     "test": "vitest run",
+    "ai": "node training/start.mjs",
+    "ai:play": "node training/play.mjs",
     "desktop": "npm run build && npm --prefix desktop start",
     "desktop:dist": "npm run build && npm --prefix desktop run dist"
   },

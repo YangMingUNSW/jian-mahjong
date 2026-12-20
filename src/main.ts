@@ -1,7 +1,7 @@
 import './style.css';
 import { playOpening, roomOpening, singleOpening } from './opening';
 import { readLocal, writeLocal } from './storage';
-import { aiClaim, aiTurn } from './ai/ai';
+import { aiDecide } from './ai/ai';
 import { MODE_NAME, Mode } from './engine/config';
 import { beginHand, nextHand, readSave, Saved } from './session';
 import { Action, ClaimOptions, Game, GameEvent, Ting } from './engine/game';
@@ -29,6 +29,8 @@ let taught = 0;
 const view = new View(document.getElementById('app')!);
 view.human = HUMAN;
 let game: Game;
+// 仅本机试训入口加载，正常发布和好友房沿用原来的对手。
+let trialTurn: ((g: Game, seat: number) => Action) | undefined;
 let saved: Saved;
 let saveFailed = false;
 
@@ -139,6 +141,31 @@ function huButtons(done: (a: Action) => void, claim?: ClaimOptions): Btn[] {
   return buttons;
 }
 
+// 仅单机决策需要模型。动态导入让好友房和关闭提示的普通电脑跳过权重下载。
+function offerAdvice(declined = false) {
+  if (roomId || AUTO) return;
+  const current = game;
+  const seat = HUMAN;
+  view.setAdvisor(async () => {
+    const { advise } = await import('./ai/advisor');
+    if (current !== game || !current.pendingSeats().includes(seat)) throw Error('该决定已结束');
+    return advise(current, seat, declined);
+  });
+}
+
+let modelWarning = false;
+async function computerAction(s: number): Promise<Action> {
+  if (trialTurn && view.useTrial && game.phase === 'turn') return trialTurn(game, s);
+  if (view.level !== 'neural') return aiDecide(game, s, view.level);
+  try {
+    return (await import('./ai/advisor')).choose(game, s);
+  } catch {
+    if (!modelWarning) view.callout(null, '智能 AI 不可用，改用进阶', 'small');
+    modelWarning = true;
+    return aiDecide(game, s, 'smart');
+  }
+}
+
 function humanTurn(): Promise<Action> {
   return new Promise(resolve => {
     const o = game.turnOptions();
@@ -151,6 +178,7 @@ function humanTurn(): Promise<Action> {
       return tings.get(k)!;
     };
     const done = (a: Action) => {
+      view.setAdvisor();
       view.onTileClick = null;
       view.selected = null;
       view.setActions([]);
@@ -171,6 +199,7 @@ function humanTurn(): Promise<Action> {
         cls: 'pass',
         onClick: () => {
           view.setActions(btns);
+          offerAdvice(true);
           view.setHint('不胡：选一张牌打出去，接着等');
         },
       };
@@ -185,6 +214,7 @@ function humanTurn(): Promise<Action> {
     view.setHint(!teach ? '' : o.canZimo ? '可以自摸了！' : bo || game.config.mode === 'fanjing' || game.config.noBoJing === 'any'
       ? '点一张牌选中，再点一次打出'
       : '点一张牌选中，再点一次打出 · 还没博精，只能自摸');
+    offerAdvice();
     view.onTileClick = t => {
       if (view.selected === t) {
         taught++;
@@ -210,6 +240,7 @@ function humanTurn(): Promise<Action> {
 function humanClaim(o: ClaimOptions): Promise<Action> {
   return new Promise(resolve => {
     const done = (a: Action) => {
+      view.setAdvisor();
       view.setActions([]);
       view.setHint('');
       resolve(a);
@@ -224,6 +255,7 @@ function humanClaim(o: ClaimOptions): Promise<Action> {
     }
     btns.push({ label: '过', cls: 'pass', onClick: () => done({ type: 'pass' }) });
     view.setActions(btns);
+    offerAdvice();
     const who = view.seatLabel(game, o.from);
     // 谁打了什么桌上看得见，熟了以后只提要紧的：抢杠；过了胡就是过胡，自己摸牌之前不能再胡别人打的牌
     const what = o.rob ? `${who}补杠 ${kindName(k)}，可以抢杠胡` : taught < TEACH ? `${who}打出 ${kindName(k)}` : '';
@@ -239,14 +271,14 @@ async function step() {
       await play(s, await humanTurn());
     } else {
       await sleep(AI_DELAY);
-      await play(s, aiTurn(game, s, view.level));
+      await play(s, await computerAction(s));
     }
     return;
   }
   if (game.phase === 'claim') {
     for (const s of game.pendingSeats()) {
       if (s === HUMAN && !AUTO) continue;
-      await play(s, aiClaim(game, s, game.claimOptionsFor(s)!, view.level));
+      await play(s, await computerAction(s));
       if (game.phase !== 'claim') return;
     }
     const o = game.claimOptionsFor(HUMAN);
@@ -312,8 +344,9 @@ view.onMenu = async what => {
 async function roomLoop(id: string) {
   const {requestRoom,actionIndex} = await import('./online');
   const {restoreTable} = await import('./roomTable');
-  const level = document.querySelector<HTMLElement>('[data-m="level"]');
-  if (level) level.hidden = true;
+  for (const selector of ['level', 'advice']) {
+    document.querySelector<HTMLElement>(`[data-m="${selector}"]`)!.hidden = true;
+  }
   const restart = document.querySelector<HTMLElement>('[data-m="restart"]');
   if (restart) restart.textContent = '返回首页';
   const sound = () => unlockAudio();
@@ -373,6 +406,12 @@ async function roomLoop(id: string) {
 
 async function boot() {
   if (roomId) return roomLoop(roomId);
+  if (import.meta.env.DEV && import.meta.env.VITE_AI_TRIAL) {
+    const { trainedTurn } = await import('../training/simulator');
+    const model = await (await fetch('/training-model.json')).json();
+    trialTurn = (g, seat) => trainedTurn(g, seat, model);
+    view.trialMode = model.mode;
+  }
   const previous = AUTO ? null : readSave(readLocal(SAVE_KEY));
   const autoMode: Mode = params.get('mode') === 'bojing' ? 'bojing' : 'fanjing';
   const startInfo = previous ? {
@@ -386,6 +425,8 @@ async function boot() {
   saved = choice === 'continue' && previous
     ? previous
     : nextHand(new Game({ config: { mode: choice === 'bojing' ? 'bojing' : 'fanjing' } }));
+  if (view.trialMode === 'both' || view.trialMode === saved.mode) view.enableTrial();
+  else view.trialMode = undefined;
   await handLoop();
 }
 

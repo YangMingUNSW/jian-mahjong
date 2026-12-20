@@ -1,4 +1,5 @@
 import type { OpeningChoice } from '../opening';
+import type { Advice } from '../ai/advisor';
 import type { Level } from '../ai/ai';
 import { readLocal, writeLocal } from '../storage';
 import type { Game, HandResult, HuInfo, Seat, Ting, TingWait } from '../engine/game';
@@ -174,6 +175,11 @@ function waitDetails(w: TingWait): string {
     </div>`;
 }
 
+const levels = { classic: '经典', smart: '进阶', neural: '智能 AI' };
+const hints = { off: '关闭', manual: '手动', auto: '自动' };
+type Difficulty = Level | 'neural';
+type HintMode = keyof typeof hints;
+
 export class View {
   readonly stage: HTMLDivElement;
   readonly table: Table3D;
@@ -202,7 +208,20 @@ export class View {
   private sh = H;
   /** 开局演完了：精框里只留本局的正副精 */
   private playing = false;
-  level: Level = readLocal('jian-mahjong-level') === 'smart' ? 'smart' : 'classic';
+  level: Difficulty = 'classic';
+  private hintMode: HintMode = 'manual';
+  private adviceButton = document.createElement('button');
+  private adviceMark = div('advice-mark', 'AI');
+  private recommendation?: TileId;
+  private provider?: () => Promise<Advice>;
+  private generation = 0;
+  trialMode?: Mode | 'both';
+  useTrial = false;
+  enableTrial() {
+    this.useTrial = true;
+    this.level = 'smart';
+    this.syncSettings();
+  }
   private clickCb: ((t: TileId) => void) | null = null;
   human: Seat = 0;
   selected: TileId | null = null;
@@ -210,6 +229,10 @@ export class View {
   onMenu: ((what: 'rules' | 'quality' | 'restart') => void) | null = null;
 
   constructor(root: HTMLElement) {
+    const savedLevel = readLocal('jian-mahjong-level');
+    const savedHint = readLocal('jian-mahjong-hints');
+    if (savedLevel === 'neural' || savedLevel === 'smart') this.level = savedLevel;
+    if (savedHint === 'auto' || savedHint === 'off') this.hintMode = savedHint;
     const gl = div('gl');
     root.appendChild(gl);
     this.table = new Table3D(gl);
@@ -229,7 +252,7 @@ export class View {
     const menu = div('menu', '<button class="mt" aria-label="菜单">☰</button><div class="ml">'
       + '<button data-m="rules">规则</button>'
       + '<div class="volume"><button data-m="sound"></button><input type="range" min="0" max="100" aria-label="音量"></div>'
-      + '<button data-m="effects"></button><button data-m="quality">画质</button><button data-m="level"></button><button data-m="restart">重开</button></div>');
+      + '<button data-m="effects"></button><button data-m="quality">画质</button><button data-m="level"></button><button data-m="advice"></button><button data-m="restart">重开</button></div>');
     const sound = menu.querySelector<HTMLButtonElement>('[data-m="sound"]')!;
     const slider = menu.querySelector<HTMLInputElement>('.volume input')!;
     const effects = menu.querySelector<HTMLButtonElement>('[data-m="effects"]')!;
@@ -246,9 +269,13 @@ export class View {
       syncVolume();
     };
     slider.onchange = () => sfx('tile');
-    const level = menu.querySelector<HTMLButtonElement>('[data-m="level"]')!;
-    const levelText = () => `电脑 · ${this.level === 'smart' ? '进阶' : '经典'}`;
-    level.textContent = levelText();
+    this.adviceButton.className = 'advice';
+    this.adviceButton.hidden = this.adviceMark.hidden = true;
+    this.adviceButton.setAttribute('aria-live', 'polite');
+    this.adviceButton.onclick = () => {
+      if (this.adviceButton.classList.contains('show')) this.resetAdvice();
+      else void this.showAdvice();
+    };
     menu.addEventListener('click', e => {
       const b = (e.target as HTMLElement).closest('button');
       if (!b) return;
@@ -273,10 +300,17 @@ export class View {
       }
       menu.classList.remove('open');
       if (m === 'level') {
-        this.level = this.level === 'smart' ? 'classic' : 'smart';
-        level.textContent = levelText();
-        writeLocal('jian-mahjong-level', this.level);
-        this.callout(null, levelText(), 'small');
+        if (this.trialMode && this.level === 'neural' && !this.useTrial) {
+          this.enableTrial();
+          this.callout(null, '电脑 · 训练版', 'small');
+          return;
+        }
+        this.setLevel(this.useTrial ? 'classic' : this.level === 'classic' ? 'smart' : this.level === 'smart' ? 'neural' : 'classic');
+        this.callout(null, '电脑 · ' + levels[this.level], 'small');
+        return;
+      }
+      if (m === 'advice') {
+        this.setHintMode(this.hintMode === 'manual' ? 'auto' : this.hintMode === 'auto' ? 'off' : 'manual');
         return;
       }
       if (m) this.onMenu?.(m as 'rules' | 'quality' | 'restart');
@@ -295,7 +329,8 @@ export class View {
       this.chipOpen = !this.chipOpen;
       this.showTing(this.chipOpen ? this.standing : null, '听牌');
     };
-    this.stage.append(this.tingMarks, this.jingBox, this.actions, this.hint, this.tingPanel, this.tingChip, this.banner, menu, this.fx);
+    this.stage.append(this.adviceButton, this.adviceMark, this.tingMarks, this.jingBox, this.actions, this.hint, this.tingPanel, this.tingChip, this.banner, menu, this.fx);
+    this.syncSettings();
     root.appendChild(this.stage);
     // 竖着拿手机时提示横过来（只在手机上，见样式表）
     root.appendChild(div('rotate-tip', '<div class="ph"></div><b>把手机横过来玩</b><span>竖屏太窄，牌桌放不下</span>'));
@@ -346,6 +381,74 @@ export class View {
     });
   }
 
+  private syncSettings() {
+    const level = this.stage.querySelector<HTMLButtonElement>('[data-m="level"]')!;
+    level.textContent = '电脑 · ' + (this.useTrial ? '训练版' : levels[this.level]);
+    this.stage.querySelector('[data-m="advice"]')!.textContent = 'AI 提示 · ' + hints[this.hintMode];
+    for (const b of this.stage.querySelectorAll<HTMLButtonElement>('[data-level], [data-advice]')) {
+      b.setAttribute('aria-pressed', String(b.dataset.level === this.level || b.dataset.advice === this.hintMode));
+    }
+  }
+
+  private setLevel(value: Difficulty) {
+    this.useTrial = false;
+    this.level = value;
+    writeLocal('jian-mahjong-level', value);
+    this.syncSettings();
+  }
+
+  private setHintMode(value: HintMode) {
+    this.hintMode = value;
+    writeLocal('jian-mahjong-hints', value);
+    this.syncSettings();
+    this.setAdvisor(this.provider);
+  }
+
+  setAdvisor(provider?: () => Promise<Advice>) {
+    this.provider = provider;
+    this.resetAdvice();
+    if (provider && this.hintMode === 'auto') void this.showAdvice();
+  }
+
+  private resetAdvice() {
+    this.generation++;
+    this.adviceButton.hidden = !this.provider || this.hintMode === 'off';
+    this.adviceButton.classList.remove('show');
+    this.adviceButton.setAttribute('aria-expanded', 'false');
+    this.adviceButton.textContent = 'AI 提示';
+    this.adviceMark.hidden = true;
+    if (this.recommendation !== undefined) {
+      this.recommendation = undefined;
+      if (this.provider) this.rerender();
+    }
+  }
+
+  private async showAdvice() {
+    if (!this.provider || this.hintMode === 'off') return;
+    const current = ++this.generation;
+    const button = this.adviceButton;
+    button.textContent = '正在分析…';
+    try {
+      const advice = await this.provider();
+      if (current !== this.generation) return;
+      button.classList.add('show');
+      button.setAttribute('aria-expanded', 'true');
+      button.textContent = 'AI · ' + advice.title;
+      if (advice.detail) {
+        const detail = document.createElement('small');
+        detail.textContent = advice.detail;
+        button.append(detail);
+      }
+      if (advice.tile !== undefined) {
+        this.recommendation = advice.tile;
+        this.adviceMark.hidden = false;
+        this.rerender();
+      }
+    } catch {
+      if (current === this.generation) button.textContent = '提示暂不可用';
+    }
+  }
+
   get onTileClick(): ((t: TileId) => void) | null {
     return this.clickCb;
   }
@@ -373,6 +476,7 @@ export class View {
       hideJing: o.hideJing,
       jingShown: o.jingShown,
       selected: this.selected,
+      recommended: this.recommendation,
       lastDiscard: this.lastDiscard,
       stage: o.stage,
       spot: this.spot,
@@ -420,11 +524,17 @@ export class View {
     const layer = this.tingMarks;
     while (layer.children.length < this.markIds.length) layer.appendChild(div('tingmark'));
     while (layer.children.length > this.markIds.length) layer.lastChild!.remove();
-    if (!this.markIds.length) return;
+    if (!this.markIds.length && this.recommendation === undefined) return;
     const r = this.stage.getBoundingClientRect();
+    if (this.recommendation !== undefined) {
+      const p = this.table.tileTopScreen(this.recommendation);
+      this.adviceMark.style.left = ((p.x - r.left) / this.scale) + 'px';
+      this.adviceMark.style.top = ((p.y - r.top) / this.scale) + 'px';
+    }
     this.markIds.forEach((id, i) => {
       const p = this.table.tileTopScreen(id);
       const e = layer.children[i] as HTMLElement;
+      e.hidden = id === this.recommendation;
       e.style.left = `${(p.x - r.left) / this.scale}px`;
       e.style.top = `${(p.y - r.top) / this.scale}px`;
     });
@@ -864,7 +974,11 @@ export class View {
       <div class="welcome">
         <div class="crest" aria-hidden="true">${[32, 31, 33].map(k => tileHtml(k)).join('')}</div>
         <h1>吉安麻将</h1>
-        <div class="tag">一人对战三家电脑</div>
+        <div class="tag">${this.trialMode ? `训练版试玩 · ${this.trialMode === "both" ? "两种玩法" : MODE_NAME[this.trialMode]}` : "一人对战三家电脑"}</div>
+        <div class="ai-settings">
+          <div role="group" aria-label="电脑对手"><span>电脑</span>${Object.entries(levels).map(([v,t]) => `<button data-level="${v}">${t}</button>`).join('')}</div>
+          <div role="group" aria-label="AI 提示"><span>AI 提示</span>${Object.entries(hints).map(([v,t]) => `<button data-advice="${v}">${t}</button>`).join('')}</div>
+        </div>
         ${saved ? `<button class="resume" data-mode="continue">
           <strong>${saved.active ? '恢复牌局（不重播开局）' : '接着打'}</strong><span>${saved.mode} · 第 ${saved.handNo + 1} 局</span>
           <span>${saved.active ? '开局前　' : ''}${saved.scores.map((v, i) => `${NAMES[i]} ${v}`).join('　')}</span></button>` : ''}
@@ -878,9 +992,16 @@ export class View {
         <div role="status"></div>
       </div>`);
     this.stage.append(m);
+    this.syncSettings();
+    for (const b of m.querySelectorAll<HTMLButtonElement>('[data-level]')) {
+      b.onclick = () => this.setLevel(b.dataset.level as Difficulty);
+    }
+    for (const b of m.querySelectorAll<HTMLButtonElement>('[data-advice]')) {
+      b.onclick = () => this.setHintMode(b.dataset.advice as HintMode);
+    }
     const status = m.querySelector<HTMLElement>('[role="status"]')!;
     const choice = new Promise<'continue' | Mode>(resolve => {
-      for (const btn of m.querySelectorAll('button')) {
+      for (const btn of m.querySelectorAll<HTMLButtonElement>('button[data-mode]')) {
         btn.onclick = async () => {
           unlockAudio();
           m.inert = true;

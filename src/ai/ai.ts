@@ -10,6 +10,15 @@ function shantenOf(g: Game, tiles: TileId[], slots: number): number {
   return shanten(c, w, slots, slots === 4);
 }
 
+/** 只在训练、评测时收集，候选中不包含老师的评分或对手暗牌。 */
+export interface Candidate {
+  tile: TileId;
+  shanten: number;
+  uke: number;
+  wait: number;
+  danger: number;
+}
+
 interface DiscardChoice { tile: TileId; shanten: number; score: number }
 
 /** 按剩余张数加权，兼顾胡牌机会和胡分。接炮机会低于自摸，活口越多越值得保留。 */
@@ -45,7 +54,7 @@ function danger(g: Game, seat: Seat, k: Kind, unseen: number): number {
 }
 
 /** 从 3n+2 张里挑一张打出去 */
-function bestDiscard(g: Game, p: PlayerState, hand: TileId[], slots: number, seat: Seat, level: Level): DiscardChoice {
+export function bestDiscard(g: Game, p: PlayerState, hand: TileId[], slots: number, seat: Seat, level: Level, candidates?: Candidate[]): DiscardChoice {
   const left = g.unseenCounts(seat);
   const special = slots === 4;
   const wildCount = hand.filter(t => g.isWild(t)).length;
@@ -63,6 +72,7 @@ function bestDiscard(g: Game, p: PlayerState, hand: TileId[], slots: number, sea
     // 真正轮到自己时才能用完整牌型算分，试吃碰时手牌和副露还没变。
     if (level === 'smart' && sh === 0 && hand === p.hand) {
       const value = waitValue(g, seat, t);
+      candidates?.push({ tile: t, shanten: sh, uke: 0, wait: value, danger: dangerCost });
       const score = (value > 0 ? 100 * Math.log1p(value) : -1500) - dangerCost;
       if (!best || score > best.score) best = { tile: t, shanten: sh, score };
       continue;
@@ -75,6 +85,7 @@ function bestDiscard(g: Game, p: PlayerState, hand: TileId[], slots: number, sea
       if (shanten(c, w, slots, special) < sh) uke += left[d];
       c[d]--;
     }
+    candidates?.push({ tile: t, shanten: sh, uke, wait: 0, danger: dangerCost });
     let score = -sh * 1000 + uke * 5;
     if (g.isWildKind(k) && g.config.mode === 'fanjing') {
       score -= 300; // 上下翻精打精没好处，精留着当万能牌
@@ -98,12 +109,12 @@ function bestDiscard(g: Game, p: PlayerState, hand: TileId[], slots: number, sea
   return best!;
 }
 
-export function aiTurn(g: Game, seat: Seat, level: Level = 'smart'): Action {
+export function aiTurn(g: Game, seat: Seat, level: Level = 'smart', candidates?: Candidate[]): Action {
   const p = g.players[seat];
   const o = g.turnOptions();
   if (o.canZimo) return { type: 'zimo' };
   const slots = 4 - p.melds.length;
-  const discard = bestDiscard(g, p, p.hand, slots, seat, level);
+  const discard = bestDiscard(g, p, p.hand, slots, seat, level, candidates);
   for (const type of ['bugang', 'angang'] as const) {
     for (const kind of o[type]) {
       if (type === 'angang' && g.isWildKind(kind)) {

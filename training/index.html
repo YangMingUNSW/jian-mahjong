@@ -1,0 +1,170 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>吉安麻将 · 训练室</title>
+<link rel="icon" href="data:,">
+<style>
+*{box-sizing:border-box}
+:root{color-scheme:dark;--gold:#efce8b;--jade:#60ddbb;--line:#2b443e;--muted:#a0b8b1}
+body{margin:0;background:radial-gradient(ellipse at 0 0,#153931,transparent 65%),#091815;color:#f3f5ec;font:14px/1.6 "Segoe UI","Microsoft YaHei",sans-serif;font-variant-numeric:tabular-nums;min-height:100vh}
+main{max-width:1200px;margin:auto;padding:28px 30px}
+header,.row,nav,.brand{display:flex;align-items:center;justify-content:space-between;gap:12px}
+header{margin-bottom:24px}
+.brand{justify-content:start;gap:16px}
+.icon{border-radius:6px;font:bold 32px/48px KaiTi,serif;text-align:center;width:38px;background:linear-gradient(125deg,#fffceb,#dccca9);color:#a63729;box-shadow:0 4px #87b7a2,-7px 5px #28594d;transform:rotate(-7deg)}
+h1,h2,p{margin:0}
+h1{font-size:25px;letter-spacing:2px;font-family:STSong,SimSun,serif}
+h2{font-size:16px;letter-spacing:.6px}
+small,label,.muted,p{color:var(--muted);font-size:13px}
+.badge{font-size:13px;color:var(--jade);padding:5px 12px;background:#12362d;border:1px solid #2a6554;border-radius:24px;white-space:nowrap}
+.badge:before{content:"";display:inline-block;width:7px;height:7px;margin-right:7px;border-radius:50%;background:currentColor}
+.grid{display:grid;grid-template-columns:minmax(0,1fr) 298px;gap:18px}
+section,aside{border:1px solid var(--line);background:#102420ef;border-radius:16px;padding:21px 23px;margin-bottom:16px}
+aside{background:#142c27;align-self:start}
+.hero{background:linear-gradient(115deg,#163d34,#122c27);border-color:#346053}
+strong{font-size:32px;line-height:1.35;display:block;letter-spacing:-.7px}
+.gold{color:var(--gold)}
+#meter{height:7px;background:#294942;border-radius:9px;margin:15px 0 18px;overflow:hidden}
+#bar{background:linear-gradient(90deg,#379e86,var(--jade));height:100%;transition:width .5s}
+.stats{display:grid;grid-template-columns:repeat(3,1fr);gap:12px}
+.stats strong{font-size:clamp(20px,2vw,29px);font-weight:600}
+nav{gap:3px;background:#091d18;border-radius:9px;padding:3px}
+button,select,input{font:inherit;color:inherit;border:1px solid #36574e;border-radius:8px;background:#0c221d;padding:9px 12px;outline-offset:3px}
+button,select{cursor:pointer}
+button:hover{filter:brightness(1.17)}
+nav button{border:0;background:none;font-size:13px;color:var(--muted);padding:5px 10px}
+nav .on{background:#285246;color:#e2fff5}
+#chart{display:block;width:100%;height:208px;margin-top:8px;touch-action:pan-y}
+label{display:block;margin-top:14px}
+select,input,aside button{display:block;width:100%;margin-top:5px;color:#f3f5ec}
+aside button{background:var(--gold);color:#252416;font-weight:700;margin:20px 0 10px;border:0}
+button:disabled{opacity:.6;cursor:wait}
+fieldset{border:0;margin:0;padding:0;min-width:0}
+aside hr{border:0;border-top:1px solid #355149;margin:20px 0}
+#path{font-family:Consolas,monospace;font-size:12px;color:#c7d9cd;overflow-wrap:anywhere;margin-top:7px;user-select:all}
+table{width:100%;border-collapse:collapse;margin:12px 0;text-align:right}
+th,td{border-bottom:1px solid var(--line);padding:9px 3px}
+th{color:var(--muted);font-size:12px;font-weight:400}
+th:first-child,td:first-child{text-align:left}
+td:nth-child(3){color:var(--gold);font-weight:bold}
+#error{color:#ffab91;overflow-wrap:anywhere}
+#trial{margin-top:18px;color:var(--jade);display:block;text-underline-offset:4px}
+#trial[hidden]{display:none}
+@media(max-width:850px){main{padding:20px 12px}.grid{grid-template-columns:1fr;gap:0}section,aside{padding:16px}.brand p{display:none}h1{font-size:19px}.stats{gap:5px}.row{flex-wrap:wrap}.stats small{font-size:11px}nav button{padding:5px 8px}}
+</style>
+<main>
+<header><div class="brand"><div class="icon">吉</div><div><h1>吉安麻将 · 训练室</h1><p>本机训练　/　出牌策略　/　进阶电脑示范</p></div></div><span id="phase" role="status" class="badge">正在连接</span></header>
+<div class="grid"><div>
+<section class="hero">
+<div class="row"><h2 id="mode">上下翻精 + 博精</h2><small id="device">本机模拟</small></div>
+<div class="row" style="margin-top:14px"><div class="brand"><strong id="done">0</strong><small id="target">局</small></div><h2 class="gold" id="pct">0%</h2></div>
+<div id="meter"><div id="bar" style="width:0"></div></div>
+<div class="stats">
+<div><small>出牌样本</small><strong id="samples">—</strong></div>
+<div><small>模拟速度 · 局/秒</small><strong id="speed">—</strong></div>
+<div><small>验证一致率</small><strong class="gold" id="match">—</strong></div></div>
+</section>
+<section>
+<div class="row"><h2>训练曲线</h2><nav><button class="on" data-m="accuracy">一致率</button><button data-m="loss">损失</button><button data-m="rate">速度</button></nav></div>
+<canvas id="chart" aria-label="横轴为已训练局数"></canvas>
+<p id="legend"></p>
+</section>
+<section><div class="row"><h2>实战评估</h2><small id="arenaProgress">等待模型</small></div>
+<table><thead><tr><th>玩法</th><th>对局</th><th>局均净分</th><th>胡牌率</th><th>放炮率</th></tr></thead><tbody id="arena"></tbody></table>
+<p>一席模型对三席进阶。每副牌轮换四个座位，计入精分和杠分。± 为按牌局种子计算的一个标准误，样本少时结果波动大。</p>
+</section>
+</div>
+<aside>
+<h2 id="settings">新训练</h2>
+<form id="form"><fieldset id="config">
+<label>玩法<select name="mode"><option value="both">上下翻精 + 博精（飘精）</option><option value="fanjing">上下翻精</option><option value="bojing">博精（飘精）</option></select></label>
+<label>训练局数<input type="number" name="hands" min="2" max="100000" required value="19200"></label>
+<label>模拟进程数 · CPU<input type="number" name="workers" min="1" max="8" required value="6"></label>
+<label>评测种子数 · 每组四局<input type="number" name="seeds" min="2" max="1024" required value="1024"></label>
+</fieldset>
+<button id="action" disabled>开始训练</button></form>
+<p id="note"></p><p id="error" role="alert"></p>
+<hr><h2>本轮记录</h2><p id="runtime" style="margin:10px 0"></p><p id="path"></p>
+<div id="play" hidden><a id="trial" href="http://127.0.0.1:5278/" target="_blank" rel="noopener">和训练版打一局 ↗</a><small>若未启动试玩，请在项目里运行 npm run ai:play。</small></div>
+<hr><p>模型只决定打哪张牌。吃、碰、杠、胡沿用进阶策略。验证一致率表示与示范出牌相同的比例，不代表胜率。</p>
+</aside>
+</div></main>
+<script>
+const $=id=>document.getElementById(id), num=x=>Math.round(x).toLocaleString('zh-CN'), percent=x=>(100*x).toFixed(1)+'%';
+const names={both:'上下翻精 + 博精',bojing:'博精（飘精）',fanjing:'上下翻精'};
+let state={},metric='accuracy',busy=false,lastPath,hover=null;
+function chart(){
+ const c=$('chart'),ctx=c.getContext('2d'),w=c.clientWidth,h=c.clientHeight,d=devicePixelRatio||1;
+ c.width=w*d;c.height=h*d;ctx.scale(d,d);
+ const data=state.history||[],a=data.map(v=>v[metric]);
+ const label=x=>metric==='accuracy'?percent(x):metric==='loss'?x.toFixed(3):num(x);
+ const max=Math.max(...a,.001), min=Math.min(...a,max), span=Math.max(max-min,.01);
+ const lo=Math.max(0,min-.1*span),hi=metric==='accuracy'?Math.min(1,max+.1*span):max+.1*span;
+ const x=i=>57+i*(w-74)/Math.max(1,a.length-1), y=v=>h-32-(v-lo)/(hi-lo)*(h-51);
+ ctx.font='12px Segoe UI';ctx.fillStyle='#a2b9b2';ctx.textAlign='right';
+ for(let i=0;i<5;i++){
+   let v=lo+(hi-lo)*i/4;ctx.fillText(a.length?label(v):'—',48,y(v)+4);
+   ctx.fillStyle='#28433b';ctx.fillRect(57,y(v),w-74,1);ctx.fillStyle='#a2b9b2';
+ }
+ $('legend').textContent='生成训练样本后，每 192 局更新一次。';
+ if(!a.length)return;
+ ctx.textAlign='center';
+ for(let i of new Set([0,.25,.5,.75,1].map(t=>Math.round(t*(a.length-1)))))ctx.fillText(num(data[i].hands),Math.min(x(i),w-22),h-8);
+ ctx.beginPath();a.forEach((v,i)=>ctx.lineTo(x(i),y(v)));
+ ctx.lineWidth=2.4;ctx.strokeStyle='#60ddbb';ctx.stroke();
+ ctx.lineTo(x(a.length-1),h-32);ctx.lineTo(x(0),h-32);ctx.closePath();
+ const g=ctx.createLinearGradient(0,15,0,h-32);g.addColorStop(0,'#60ddbb50');g.addColorStop(1,'#60ddbb00');ctx.fillStyle=g;ctx.fill();
+ const i=hover===null?a.length-1:Math.min(a.length-1,Math.max(0,Math.round((hover-57)/(w-74)*(a.length-1))));
+ ctx.fillStyle='#efce8b';ctx.beginPath();ctx.arc(x(i),y(a[i]),4,0,Math.PI*2);ctx.fill();
+ const v=data[i];$('legend').textContent='第 '+num(v.hands)+' 局　·　一致率 '+percent(v.accuracy)+'　·　损失 '+v.loss.toFixed(3)+'　·　'+num(v.rate)+' 局/秒';
+}
+function render(s){
+ state=s;const cfg=s.config, running=s.status==='running',resume=['paused','error'].includes(s.status);
+ if(cfg&&lastPath!==s.path){lastPath=s.path;for(const k in cfg)$('form').elements[k].value=cfg[k]}
+ $('phase').textContent=s.phase;$('config').disabled=running||resume;
+ $('settings').textContent=running||resume?'本轮设置':'新训练';
+ $('action').textContent=running?'暂停并保存':resume?'从断点继续':'开始新训练';
+ $('action').disabled=busy||s.phase==='正在保存进度';
+ $('note').textContent=running?'当前批次结束后可暂停。关闭页面不影响训练。':resume?'保留已训练的模型，评测阶段从头计算。':'新训练将另存一份模型。每次从头训练，旧文件保留。';
+ $('error').textContent=s.error||'';
+ $('mode').textContent=names[cfg?.mode||'both'];$('device').textContent=s.device||'等待检测设备';
+ $('done').textContent=num(s.done||0);$('target').textContent=cfg?'/ '+num(cfg.hands)+' 训练局':'局';
+ $('bar').style.width=$('pct').textContent=percent((s.done||0)/(cfg?.hands||1));
+ $('samples').textContent=num(s.samples||0);$('speed').textContent=s.simulation?num(s.done/s.simulation):'—';
+ $('match').textContent=s.history?.length?percent(s.history.at(-1).accuracy):'—';
+ $('path').textContent=s.path||'模型只保存在本机';
+ $('play').hidden=s.status!=='done';
+ $('runtime').textContent=s.seconds?'模拟与学习 '+s.seconds.toFixed(1)+' 秒 · '+num(s.done/s.seconds)+' 局/秒。验证集 '+num(s.validationSamples)+' 次决策。'+(s.gpuMB?' 张量显存峰值 '+s.gpuMB+' MiB。':''):'等待首批数据';
+ $('arenaProgress').textContent=cfg?num(s.evaluated||0)+' / '+num(cfg.seeds*4)+' 局':'等待模型';
+ $('arena').replaceChildren();
+ for(const [m,r] of Object.entries(s.arena||{})){
+   const row=$('arena').insertRow();
+   for(const val of [names[m],num(r.games),(r.mean>=0?'+':'')+r.mean.toFixed(2)+(r.se==null?'':' ± '+r.se.toFixed(2)),percent(r.wins/r.games),percent(r.deals/r.games)])row.insertCell().textContent=val;
+ }
+ chart();
+}
+let revision=0;
+async function request(url='status',body){
+ const id=++revision;
+ try{
+  const res=await fetch('/'+url,body?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:{});
+  const json=await res.json();if(!res.ok)throw Error(json.message);
+  if(id===revision)render(json);
+ }catch(e){$('error').textContent=e.message;if(url==='status'){$('phase').textContent='连接中断';$('action').disabled=true}}
+}
+$('form').onsubmit=async e=>{
+ e.preventDefault();if(busy)return;
+ const action=state.status==='running'?'pause':['paused','error'].includes(state.status)?'resume':'start';
+ const data=Object.fromEntries(new FormData(e.target));
+ for(const k of ['workers','hands','seeds'])if(k in data)data[k]=Number(data[k]);
+ busy=true;$('action').disabled=true;await request(action,data);busy=false;await request();
+};
+document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>{
+ document.querySelector('nav .on').classList.remove('on');b.classList.add('on');metric=b.dataset.m;chart()
+});
+$('chart').onpointermove=e=>{hover=e.offsetX;chart()};
+$('chart').onpointerleave=()=>{hover=null;chart()};
+onresize=chart;request();setInterval(()=>{if(!busy)request()},1500);
+</script>
+</html>
