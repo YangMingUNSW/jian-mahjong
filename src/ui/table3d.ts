@@ -96,6 +96,7 @@ export interface SyncOpts {
   /** 精牌翻到哪一步：0 扣在牌墙里，1 翻开上精，2 再翻开下精，3（默认）两张摆到中控台上 */
   jingShown?: number;
   selected?: TileId | null;
+  recommended?: TileId;
   lastDiscard?: TileId | null;
   /** wall：开局把 136 张牌码成牌墙（从桌面下升起来）；deal：从牌墙发到各家手里 */
   stage?: 'wall' | 'deal' | 'quick';
@@ -420,7 +421,7 @@ export class Table3D {
           tg.dur = 390;
           if (i % 3 === 0) tg.cue = 'clack';
         } else {
-          const lift = me && t === o.selected ? 0.6 : me && this.picking && t === this.hover ? 0.18 : 0;
+          const lift = me && t === o.selected ? 0.6 : me && t === o.recommended ? 0.32 : me && this.picking && t === this.hover ? 0.18 : 0;
           tg = this.put(pos, xx, yStand + lift, hz, me ? Q_ME : Q_STAND, s);
           tg.hidden = !me;
           tg.pick = me;
@@ -595,7 +596,7 @@ export class Table3D {
       const sel = to.pick && t.id === o.selected;
       // 只标出公开的同牌，牌墙、暗杠和别人的暗手都不能透出提示。
       const match = o.selected != null && !to.hidden && !to.pick && !to.display && kindOf(t.id) === kindOf(o.selected);
-      this.kit.setGlow(t, match ? Glow.Match : wild ? Glow.Jing : sel ? Glow.Sel : Glow.None);
+      this.kit.setGlow(t, match ? Glow.Match : to.pick && t.id === o.recommended ? Glow.Jing : wild ? Glow.Jing : sel ? Glow.Sel : Glow.None);
       t.badge.visible = wild;
       if (wild) t.badge.material = this.kit.badges[to.spot ?? (kindOf(t.id) === g.jing[0] ? 0 : 1)];
       if (!t.tgt) {
