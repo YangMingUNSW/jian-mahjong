@@ -16,12 +16,12 @@ ROOT = Path(__file__).resolve().parents[1]
 HOME = Path(os.environ.get('LOCALAPPDATA', Path.home())) / 'JianMahjongAI' / 'strategies'
 
 
-def batch(js, first, count, workers, model=None, test=False, stress=False):
+def batch(js, first, count, workers, model=None, test=False, stress=False, opponent=None, student=None, mode=None):
     def part(i):
         job = dict(start=first+i*count//workers, end=first+(i+1)*count//workers,
-                   model=model, test=test, stress=stress)
+                   model=model, test=test, stress=stress, opponent=opponent, student=student, mode=mode)
         data = subprocess.check_output(['node', 'training/pair.cjs', js],
-                                       input=json.dumps(job).encode(), cwd=ROOT)
+                                       input=json.dumps(job,allow_nan=False).encode(), cwd=ROOT, timeout=240)
         return [json.loads(line) for line in data.splitlines()]
     with concurrent.futures.ThreadPoolExecutor(workers) as pool:
         return [item for group in pool.map(part, range(workers)) for item in group]
@@ -60,7 +60,7 @@ def evaluate(data):
         report[mode] = dict(hands=games.size(0)*4, net=means.mean().item(),
                             se=means.std().item()/len(means)**.5,
                             wins=int(games[:,:,1].sum()), deals=int(games[:,:,2].sum()),
-                            changes=games[:,:,3:].sum((0,1)).int().tolist())
+                            changes=games[:,:,3:6].sum((0,1)).int().tolist())
     return report
 
 

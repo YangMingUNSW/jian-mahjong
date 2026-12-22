@@ -1,3 +1,4 @@
+import { observe } from './publicHistory';
 import { DEFAULT_CONFIG, RuleConfig } from './config';
 import {
   chiOptions, isJingDiaoReady, SHAPE_BASE, Shape, winOptions, WinOption,
@@ -320,6 +321,7 @@ export class Game {
   private flush(): GameEvent[] {
     const ev = this.ev;
     this.ev = [];
+    observe(this, ev);
     return ev;
   }
 
