@@ -1,3 +1,4 @@
+import type { Saved } from '../session';
 import type { OpeningChoice } from '../opening';
 import type { Advice } from '../ai/advisor';
 import type { Level } from '../ai/ai';
@@ -215,6 +216,10 @@ export class View {
   private hintMode: HintMode = 'manual';
   private speed: Speed = 'normal';
   private controlled = false;
+  skipOpening = false;
+  skipSettlement = false;
+  private autoNext = true;
+  get continuous() { return this.takeover && this.autoNext; }
   get takeover() { return this.controlled; }
   get watchDelay() { return delays[this.speed]; }
   onControlChange?: () => void;
@@ -235,9 +240,14 @@ export class View {
   human: Seat = 0;
   selected: TileId | null = null;
   lastDiscard: TileId | null = null;
-  onMenu: ((what: 'rules' | 'quality' | 'restart') => void) | null = null;
+  onMenu: ((what: 'rules' | 'quality' | 'restart' | 'watch' | 'stats') => void) | null = null;
 
   constructor(root: HTMLElement, private readonly singlePlayer = true) {
+    if (singlePlayer) {
+      this.skipOpening = readLocal('jian-mahjong-skipOpening') === '1';
+      this.skipSettlement = readLocal('jian-mahjong-skipSettlement') === '1';
+      this.autoNext = readLocal('jian-mahjong-autoNext') !== '0';
+    }
     const savedSpeed = readLocal('jian-mahjong-speed');
     if (savedSpeed === 'slow' || savedSpeed === 'fast') this.speed = savedSpeed;
     const savedLevel = readLocal('jian-mahjong-level');
@@ -263,7 +273,7 @@ export class View {
     const menu = div('menu', '<button class="mt" aria-label="菜单">☰</button><div class="ml">'
       + '<button data-m="rules">规则</button>'
       + '<div class="volume"><button data-m="sound"></button><input type="range" min="0" max="100" aria-label="音量"></div>'
-      + '<button data-m="effects"></button><button data-m="quality">画质</button><button data-m="level"></button><button data-m="control"></button><button data-m="advice"></button><button data-m="speed"></button><button data-m="restart">重开</button></div>');
+      + '<button data-m="effects"></button><button data-m="quality">画质</button><button data-m="level"></button><button data-m="control"></button><button data-m="advice"></button><button data-m="speed"></button><button data-m="watch">动画与续局</button><button data-m="stats">观战统计</button><button data-m="restart">重开</button></div>');
     const sound = menu.querySelector<HTMLButtonElement>('[data-m="sound"]')!;
     const slider = menu.querySelector<HTMLInputElement>('.volume input')!;
     const effects = menu.querySelector<HTMLButtonElement>('[data-m="effects"]')!;
@@ -336,7 +346,7 @@ export class View {
         this.setHintMode(this.hintMode === 'manual' ? 'auto' : this.hintMode === 'auto' ? 'off' : 'manual');
         return;
       }
-      if (m) this.onMenu?.(m as 'rules' | 'quality' | 'restart');
+      if (m) this.onMenu?.(m as 'rules' | 'quality' | 'restart' | 'watch' | 'stats');
     });
     // 点别处收起
     document.addEventListener('pointerdown', e => {
@@ -413,6 +423,8 @@ export class View {
       b.textContent = label;
       b.hidden = !this.singlePlayer || !visible;
     };
+    menuSetting('watch', '动画与续局', true);
+    menuSetting('stats', '观战统计', true);
     menuSetting('control', this.takeover ? '取消接管' : 'AI 接管', true);
     menuSetting('speed', '观摩 · ' + speeds[this.speed], this.takeover);
     menuSetting('advice', 'AI 提示 · ' + hints[this.hintMode], !this.takeover);
@@ -777,7 +789,15 @@ export class View {
     await sleep(700);
   }
 
-  async intro(g: Game, quick: boolean) {
+  async intro(g: Game, quick: boolean, instant = false) {
+    if (instant) {
+      this.playing = true;
+      this.scoreHold = null;
+      this.setBanner(null);
+      void this.table.camHome(0);
+      this.render(g, { stage: 'instant' });
+      return;
+    }
     this.playing = false;
     this.scoreHold = g.upperSettle!.delta;
     sfx('rise');
@@ -908,15 +928,19 @@ export class View {
 
   // ---------------- 弹窗 ----------------
 
-  /** autoClose > 0 时到点自动选第一个按钮（观战模式用） */
-  private modal(html: string, buttons: { label: string; cls?: string; value: string }[], autoClose = 0): Promise<string> {
+  /** 自动关闭时选第一个按钮，手动操作会撤销倒计时。 */
+  private modal(html: string, buttons: { label: string; cls?: string; value: string }[], autoClose = 0,
+    setup?: (panel: HTMLElement) => void): Promise<string> {
     return new Promise(resolve => {
       const m = div('modal', `<div class="panel">${html}<div class="foot"></div></div>`);
       const foot = m.querySelector('.foot')!;
       let closed = false;
+      let timer: ReturnType<typeof setTimeout> | undefined;
       const close = (v: string) => {
         if (closed) return;
         closed = true;
+        clearTimeout(timer);
+        m.inert = true;
         m.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 180 }).onfinish = () => m.remove();
         resolve(v);
       };
@@ -927,7 +951,18 @@ export class View {
         e.onclick = () => close(b.value);
         foot.appendChild(e);
       }
-      if (autoClose > 0) setTimeout(() => close(buttons[0].value), autoClose);
+      setup?.(m.querySelector<HTMLElement>('.panel')!);
+      if (autoClose > 0) {
+        const next = foot.querySelector('button')!;
+        const deadline = performance.now() + autoClose;
+        const tick = () => {
+          const left = deadline - performance.now();
+          if (left <= 0) return close(buttons[0].value);
+          next.textContent = buttons[0].label + ' · ' + Math.ceil(left / 1000) + ' 秒';
+          timer = setTimeout(tick, Math.min(left, 1000));
+        };
+        tick();
+      }
       this.stage.appendChild(m);
       m.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 220 });
       m.querySelector('.panel')!.animate([{ transform: 'scale(.92)' }, { transform: 'scale(1)' }],
@@ -935,7 +970,47 @@ export class View {
     });
   }
 
-  async showResult(g: Game, r: HandResult, autoClose = 0): Promise<void> {
+  async watchSettings() {
+    const settings = [
+      ['skipOpening', '跳过开局动画', '直接发好手牌，上精照常计分'],
+      ['skipSettlement', '跳过结算动画', '省略胡牌特写和算分演出，直接看结果'],
+      ['autoNext', 'AI 自动续局', '仅接管时生效，结算停留 3 秒后自动开局'],
+    ] as const;
+    const rows = settings.map(([key, label, detail]) =>
+      `<button type="button" role="switch" data-pref="${key}" aria-label="${label}" aria-checked="${this[key]}">
+        <span>${label}<small>${detail}</small></span><i aria-hidden="true"></i></button>`).join('');
+    await this.modal(`<div class="watch-settings"><h2>动画与续局</h2>${rows}</div>`,
+      [{label: '完成', value: 'ok', cls: 'primary'}], 0, panel => {
+        for (const [key] of settings) {
+          const button = panel.querySelector<HTMLButtonElement>(`[data-pref="${key}"]`)!;
+          button.onclick = () => {
+            this[key] = !this[key];
+            button.setAttribute('aria-checked', String(this[key]));
+            writeLocal('jian-mahjong-' + key, this[key] ? '1' : '0');
+          };
+        }
+      });
+  }
+
+  async showStats(saved: Saved) {
+    const { stats, scores, mode, handNo } = saved;
+    const hands = stats?.hands ?? 0;
+    const draws = hands - (stats?.wins.reduce((a,b) => a + b, 0) ?? 0);
+    const rows = scores.map((score, seat) => {
+      const wins = stats?.wins[seat] ?? 0;
+      const rate = hands ? (100 * wins / hands).toFixed(1) + '%' : '—';
+      return `<tr class="${seat === this.human ? 'me' : ''}"><td>${NAMES[this.posOf(seat)]}</td>
+        <td>${wins}</td><td>${stats?.selfDraws[seat] ?? 0}</td><td>${stats?.losses[seat] ?? 0}</td>
+        <td>${rate}</td><td class="total ${score > 0 ? 'pos' : score < 0 ? 'neg' : ''}">${score > 0 ? '+' : ''}${score}</td></tr>`;
+    }).join('');
+    const note = handNo > hands ? '旧存档只保留总分，次数和胡牌率从升级后开始统计。' : '只统计本桌已结算的牌局，荒庄也计入总局数。';
+    await this.modal(`<div class="watch-stats"><h2>观战统计</h2>
+      <p>${MODE_NAME[mode]}　已统计 ${hands} 局　荒庄 ${draws} 局</p>
+      <table class="score-table"><thead><tr><th>座位</th><th>胡牌</th><th>自摸</th><th>放炮</th><th>胡牌率</th><th>总分</th></tr></thead>
+      <tbody>${rows}</tbody></table><p>${note}</p></div>`, [{label: '返回', value: 'back'}]);
+  }
+
+  async showResult(g: Game, r: HandResult, autoClose = 0, saved?: Saved): Promise<void> {
     const name = (s: Seat) => this.seatLabel(g, s);
     const tileRow = (ids: TileId[], extra?: TileId) =>
       ids.map(t => `<div class="t${g.isWild(t) && t !== extra ? (kindOf(t) === g.jing[0] ? ' jz' : ' jf') : ''}${t === extra ? ' win' : ''}">${faceSvg(kindOf(t))}</div>`).join('');
@@ -978,7 +1053,15 @@ export class View {
       + `<th>杠</th><th>胡牌</th><th>本局</th><th>总分</th></tr></thead><tbody>${rows}</tbody></table>`
       + (notes.length ? `<div class="notes">${notes.join('<br>')}</div>` : '')
       + `<div class="next-dealer">下一局由${NAMES[this.posOf(r.nextDealer)]}坐庄</div>`;
-    await this.modal(html, [{ label: '下一局', cls: 'primary', value: 'next' }], autoClose);
+    for (;;) {
+      const buttons = [{ label: '下一局', cls: 'primary', value: 'next' }];
+      if (saved) buttons.push({label: '观战统计', cls: '', value: 'stats'});
+      if (this.takeover) buttons.push({label: '取消接管', cls: '', value: 'cancel'});
+      const choice = await this.modal(html, buttons, this.continuous ? 3000 : autoClose);
+      if (choice === 'next') return;
+      if (choice === 'cancel') this.setTakeover(false);
+      if (choice === 'stats' && saved) await this.showStats(saved);
+    }
   }
 
   async chooseHu(choices: HuInfo[]): Promise<HuInfo | null> {
@@ -1032,6 +1115,7 @@ export class View {
       <div class="welcome">
         <div class="crest" aria-hidden="true">${[32, 31, 33].map(k => tileHtml(k)).join('')}</div>
         <h1>吉安麻将</h1>
+        <button class="watch-entry">动画与续局</button>
         <div class="ai-settings player-settings">
           <div role="group" aria-label="玩家"><span>玩家</span><button data-player="self">自己打</button><button data-player="ai">AI 接管</button></div>
           ${this.trialMode ? '<small>训练版试玩</small>' : ''}
@@ -1055,6 +1139,7 @@ export class View {
       </div>`);
     this.stage.append(m);
     this.syncSettings();
+    m.querySelector<HTMLButtonElement>('.watch-entry')!.onclick = () => this.watchSettings();
     for (const b of m.querySelectorAll<HTMLButtonElement>('[data-player]')) {
       b.onclick = () => this.setTakeover(b.dataset.player === 'ai');
     }

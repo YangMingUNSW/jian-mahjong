@@ -99,7 +99,7 @@ export interface SyncOpts {
   recommended?: TileId;
   lastDiscard?: TileId | null;
   /** wall：开局把 136 张牌码成牌墙（从桌面下升起来）；deal：从牌墙发到各家手里 */
-  stage?: 'wall' | 'deal' | 'quick';
+  stage?: 'wall' | 'deal' | 'quick' | 'instant';
   /** 结算精分：各家（按座位）要亮出来的精，悬在这家面前排成一排；jing 是算分用的正精、副精 */
   spot?: { tiles: TileId[][]; jing: [Kind, Kind] };
 }
@@ -570,7 +570,8 @@ export class Table3D {
     // 慢帧时，先补完上一次出牌的落点，再让吃碰等新动作接管。
     this.stepTiles(now);
     this.lastSync = { g, o };
-    if (o.stage === 'wall' || o.stage === 'quick') {
+    const instant = o.stage === 'instant';
+    if (instant || o.stage === 'wall' || o.stage === 'quick') {
       for (const t of this.tiles) {
         t.tgt = null;
         t.tw = null;
@@ -599,7 +600,11 @@ export class Table3D {
       this.kit.setGlow(t, match ? Glow.Match : to.pick && t.id === o.recommended ? Glow.Jing : wild ? Glow.Jing : sel ? Glow.Sel : Glow.None);
       t.badge.visible = wild;
       if (wild) t.badge.material = this.kit.badges[to.spot ?? (kindOf(t.id) === g.jing[0] ? 0 : 1)];
-      if (!t.tgt) {
+      if (instant) {
+        t.cur = pose(to.p, to.q, to.s);
+        t.root.visible = true;
+        this.apply(t);
+      } else if (!t.tgt) {
         const sp = o.stage === 'quick' ? pose(to.p.clone().setY(to.p.y - 2), to.q, to.s) : to.spawn ?? SPAWN;
         if (o.stage === 'quick') to.arc = 0;
         t.cur = pose(sp.p, sp.q, sp.s);
@@ -629,7 +634,7 @@ export class Table3D {
     if (o.reveal && !this.revealed) {
       this.revealed = true;
       const w = g.result?.hu?.winner;
-      if (w !== undefined) this.sweep(g.players[w].hand);
+      if (!instant && w !== undefined) this.sweep(g.players[w].hand);
     }
     this.room.drawConsole({
       left: g.wall.length,
@@ -836,6 +841,12 @@ export class Table3D {
   /** 镜头平滑移到 base + 偏移；新的移动会接管旧的 */
   private camMove(cam: THREE.Vector3, look: THREE.Vector3, dur: number): Promise<void> {
     const tok = ++this.camToken;
+    if (dur === 0) {
+      this.camOff.copy(cam);
+      this.lookOff.copy(look);
+      this.wake(150);
+      return Promise.resolve();
+    }
     const c0 = this.camOff.clone();
     const l0 = this.lookOff.clone();
     return new Promise(res => {

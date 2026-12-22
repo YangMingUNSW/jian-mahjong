@@ -821,7 +821,7 @@ html, body {
 }
 .compact .plate[data-pos="0"] .badge.bo { padding: 0 3px; }
 .compact .menu .mt { width: 46px; height: 40px; font-size: 22px; border-radius: 10px; }
-.compact .menu .ml button { font-size: 17px; padding: 8px 18px; border-radius: 9px; }
+.compact .menu .ml button { font-size: 17px; padding: 6px 18px; border-radius: 9px; }
 .compact .actions { gap: 6px; }
 .compact .actions .btn { min-height: 50px; padding: 6px 12px; }
 .compact .actions .lb small { font-size: 14px; }
@@ -971,3 +971,68 @@ html, body {
 }
 .compact .cancel-control { top: 70px; min-height: 46px; font-size: 18px; }
 .stage:has(.lobby) .cancel-control { display: none; }
+
+
+/* 观战选项与本桌统计 */
+.welcome .watch-entry {
+  position: absolute;
+  right: 26px;
+  top: 58px;
+  padding: 9px 15px;
+  border-radius: 20px;
+  font-size: 16px;
+  background: #0b2b24b3;
+  box-shadow: none;
+}
+.compact .welcome .watch-entry { top: 40px; font-size: 18px; }
+.panel:has(.watch-settings) { width: 555px; }
+.watch-settings button {
+  width: 100%;
+  padding: 15px 2px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  background: none;
+  border: 0;
+  border-top: 1px solid #dbb97840;
+  color: #fff2d7;
+  cursor: pointer;
+  text-align: left;
+  font: inherit;
+  font-size: 20px;
+}
+.watch-settings small { display: block; margin-top: 4px; font-size: 15px; color: #becac1; }
+.watch-settings i {
+  display: flex;
+  align-items: center;
+  width: 58px;
+  height: 32px;
+  border: 1px solid #ad9c81;
+  border-radius: 18px;
+  background: #4b463e;
+  padding: 4px;
+}
+.watch-settings i::before {
+  content: "";
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: #e7dece;
+  transition: transform .15s;
+}
+.watch-settings [aria-checked=true] i { background: #16705a; border-color: #e6bd73; }
+.watch-settings [aria-checked=true] i::before { transform: translateX(26px); background: #ffdf99; }
+.panel:has(.watch-stats) { width: 765px; }
+.watch-stats .score-table { font-size: 18px; }
+.watch-stats th, .watch-stats td { padding: 10px; }
+.watch-stats p:last-child { margin-top: 16px; color: #bbc9be; }
+.panel:has(.next-dealer) .foot {
+  position: sticky;
+  bottom: -18px;
+  margin: 2px -28px -18px;
+  padding: 14px 8px 18px;
+  background: linear-gradient(transparent, #100d09 14px);
+}
+.panel:has(.next-dealer) .foot button:first-child { min-width: 170px; }
+.compact .menu .ml { max-height: 430px; overflow-y: auto; touch-action: pan-y; }
+.compact .menu .ml > * { flex-shrink: 0; }

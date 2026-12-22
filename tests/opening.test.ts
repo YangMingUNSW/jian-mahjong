@@ -14,7 +14,7 @@ vi.mock('../src/ui/table3d', () => ({Table3D: class {}}));
 vi.mock('../src/ui/ceremony', () => ({Ceremony: class {}}));
 afterEach(() => { vi.useRealTimers(); });
 
-it('每次新局必须单独选择，历史快速设置不代选，续局和观战免选', async () => {
+it('默认手动开局逐局选择，旧设置不代选，续局和观战免选', async () => {
   const choose = vi.fn<() => Promise<'quick' | 'full'>>().mockResolvedValueOnce('quick').mockResolvedValueOnce('full');
   vi.stubGlobal('localStorage', { getItem: () => '1' });
   try {
@@ -109,4 +109,48 @@ it('公开上精与原始起手牌逐家相符，暗手和牌墙没有泄露或�
       expect(new Set(ids).size).toBe(136);
     }
   }
+});
+
+
+it('跳过开局优先于自动观看，恢复存档始终不重新开局', async () => {
+  const choose = vi.fn(async () => 'full' as const);
+  expect(await singleOpening(false, false, choose, true)).toBe('instant');
+  expect(await singleOpening(false, true, choose, true)).toBe('instant');
+  expect(await singleOpening(true, true, choose, true)).toBe('resume');
+  expect(choose).not.toHaveBeenCalled();
+  const g = new Game({seed:8});
+  g.startHand();
+  const view: View = Object.assign(Object.create(View.prototype), {
+    render:vi.fn(), setBanner:vi.fn(), table:{camHome:vi.fn()},
+    quickIntro:vi.fn(), fullIntro:vi.fn(),
+  });
+  const scores = g.players.map(p => p.score);
+  await playOpening(view, g, 'instant');
+  expect(view.render).toHaveBeenCalledWith(g, {stage:'instant'});
+  expect(view.table.camHome).toHaveBeenCalledWith(0);
+  expect(view.scoreHold).toBeNull();
+  expect(g.players.map(p => p.score)).toEqual(scores);
+});
+
+it('自动续局只对开启选项的 AI 接管生效，查看统计后可取消接管', async () => {
+  const g = new Game({seed:8});
+  g.startHand();
+  const modal = vi.fn().mockResolvedValueOnce('stats').mockResolvedValueOnce('cancel').mockResolvedValue('next');
+  const view: View = Object.assign(Object.create(View.prototype), {
+    singlePlayer:true, controlled:false, autoNext:true, syncSettings:vi.fn(), human:0,
+    modal, showStats:vi.fn(), seatLabel:vi.fn(),
+  });
+  expect(view.continuous).toBe(false);
+  view.setTakeover(true);
+  expect(view.continuous).toBe(true);
+  const result = {hu:null, upper:g.upperSettle, lower:g.upperSettle, dealer:0, nextDealer:0,
+    total:[0,0,0,0], scores:[0,0,0,0], gang:[0,0,0,0], huDelta:[0,0,0,0]} as NonNullable<Game['result']>;
+  const saved = {dealer:0, handNo:1, mode:'fanjing' as const, scores:result.scores};
+  await view.showResult(g, result, 0, saved);
+  expect(view.showStats).toHaveBeenCalledWith(saved);
+  expect(modal.mock.calls.map(args => args[2])).toEqual([3000,3000,0]);
+  expect(view.takeover).toBe(false);
+  Object.assign(view, {autoNext:false});
+  view.setTakeover(true);
+  expect(view.continuous).toBe(false);
 });

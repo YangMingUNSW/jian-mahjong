@@ -2,6 +2,7 @@ import './style.css';
 import { playerDecision } from './playerControl';
 import { playOpening, roomOpening, singleOpening } from './opening';
 import { readLocal, writeLocal } from './storage';
+import { loadAdvisor } from './ai/loadAdvisor';
 import { aiDecide } from './ai/ai';
 import { MODE_NAME, Mode } from './engine/config';
 import { beginHand, nextHand, readSave, Saved } from './session';
@@ -44,7 +45,21 @@ function save() {
 
 const MELD_LABEL = { chi: '吃', peng: '碰', minggang: '杠', bugang: '杠', angang: '暗杠' } as const;
 
+// 查看统计或调整动画时，先让当前动作播完，不在弹窗下继续出牌。
+let panel: Promise<void> | undefined;
+let instantResult = false;
+
 async function show(events: GameEvent[]) {
+  if (game.result && !roomId && !AUTO) {
+    instantResult = view.skipSettlement;
+    if (instantResult) {
+      view.lastDiscard = null;
+      view.scoreHold = null;
+      view.setTing(null);
+      view.render(game, { reveal: true, stage: 'instant' });
+      return;
+    }
+  }
   for (const e of events) {
     if (e.type === 'discard') view.lastDiscard = e.tile;
     // 一局打完：名牌上的分先停在上精结算以后，结算演出里再一笔笔到账
@@ -113,8 +128,9 @@ async function show(events: GameEvent[]) {
 }
 
 async function play(seat: number, a: Action) {
+  if (panel) await panel;
   const events = game.act(seat, a);
-  if (game.result) saved = nextHand(game);
+  if (game.result) saved = nextHand(game, saved.stats);
   else saved.active!.moves.push([seat, a]);
   save();
   await show(events);
@@ -148,7 +164,7 @@ function offerAdvice(declined = false) {
   const current = game;
   const seat = HUMAN;
   view.setAdvisor(async () => {
-    const { advise } = await import('./ai/advisor');
+    const { advise } = await loadAdvisor(current.config.mode);
     if (current !== game || !current.pendingSeats().includes(seat)) throw Error('该决定已结束');
     return advise(current, seat, declined);
   });
@@ -159,7 +175,7 @@ async function computerAction(s: number): Promise<Action> {
   if (trialTurn && view.useTrial && game.phase === 'turn') return trialTurn(game, s);
   if (view.level !== 'neural') return aiDecide(game, s, view.level);
   try {
-    return (await import('./ai/advisor')).choose(game, s);
+    return (await loadAdvisor(game.config.mode)).choose(game, s);
   } catch {
     if (!modelWarning) view.callout(null, '智能 AI 不可用，改用进阶', 'small');
     modelWarning = true;
@@ -174,7 +190,7 @@ function playerAction(claim?: ClaimOptions): Promise<Action> {
     else humanTurn(done, declined, () => { declined = true; });
   }, async () => {
     const current = game;
-    const { plan } = await import('./ai/advisor');
+    const { plan } = await loadAdvisor(current.config.mode);
     if (current !== game || !current.pendingSeats().includes(HUMAN)) throw Error('该决定已结束');
     return plan(current, HUMAN, declined);
   }, () => {
@@ -298,7 +314,8 @@ async function handLoop() {
     view.selected = null;
     view.setTing(null);
     const resume = !!saved.active;
-    const opening = await singleOpening(resume, AUTO, () => view.chooseOpening(saved.mode, saved.handNo + 1));
+    const opening = await singleOpening(resume, AUTO || view.continuous,
+      () => view.chooseOpening(saved.mode, saved.handNo + 1), view.skipOpening);
     let hand;
     try {
       hand = beginHand(saved, g => view.table.prepareHand(g));
@@ -320,18 +337,29 @@ async function handLoop() {
     }
     await playOpening(view, game, opening);
     view.render(game);
-    while (game.phase !== 'end') await step();
+    while (game.phase !== 'end') {
+      if (panel) await panel;
+      await step();
+    }
 
     const r = game.result!;
     view.lastDiscard = null;
-    view.render(game, { reveal: true });
-    await view.settle(game, r, AUTO && !HOLD ? 2500 : 0);
-    await view.showResult(game, r, AUTO && !HOLD ? 4000 : 0);
+    if (panel) await panel;
+    if (!instantResult) {
+      view.render(game, { reveal: true });
+      await view.settle(game, r, (AUTO && !HOLD) || view.continuous ? 2500 : 0);
+    }
+    if (panel) await panel;
+    await view.showResult(game, r, AUTO && !HOLD ? 4000 : 0, AUTO ? undefined : saved);
   }
 }
 
 view.onMenu = async what => {
-  if (what === 'rules') {
+  if (what === 'watch' || what === 'stats') {
+    if (panel || roomId || AUTO) return;
+    panel = what === 'watch' ? view.watchSettings() : view.showStats(saved);
+    try { await panel; } finally { panel = undefined; }
+  } else if (what === 'rules') {
     await view.showRules(game?.config.mode);
   } else if (what === 'quality') {
     view.table.setQuality(!view.table.high);
